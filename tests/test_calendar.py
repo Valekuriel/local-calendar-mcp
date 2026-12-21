@@ -31,6 +31,8 @@ class StoreTests(unittest.TestCase):
     def test_create_list_update_delete(self) -> None:
         event = self.store.create_event("Dentist", "2026-12-21T10:00")
         self.assertEqual(event["end"], "2026-12-21T11:00")
+        self.assertFalse(event["all_day"])
+        self.assertEqual(event["repeat"], "none")
         self.assertEqual(len(self.store.list_events(date="2026-12-21")), 1)
         self.assertEqual(self.store.list_events(date="2026-12-22"), [])
 
@@ -51,6 +53,10 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(CalendarError):
             self.store.create_event("Bad range", "2026-12-21T10:00", "2026-12-21T09:00")
         with self.assertRaises(CalendarError):
+            self.store.create_event("Bad repeat", "2026-12-21T10:00", repeat="monthly")
+        with self.assertRaises(CalendarError):
+            self.store.create_event("Bad day", "2026-12-21", all_day=True, end="2026-12-20")
+        with self.assertRaises(CalendarError):
             self.store.delete_event("missing")
 
     def test_upcoming(self) -> None:
@@ -64,6 +70,57 @@ class StoreTests(unittest.TestCase):
         self.store.create_event("Persisted", "2026-12-21T10:00")
         second = CalendarStore(self.store.path)
         self.assertEqual(len(second.list_events(date="2026-12-21")), 1)
+
+    def test_all_day_event(self) -> None:
+        event = self.store.create_event("Holiday", "2026-12-21", all_day=True)
+        self.assertTrue(event["all_day"])
+        self.assertEqual((event["start"], event["end"]), ("2026-12-21", "2026-12-21"))
+        self.assertEqual(len(self.store.list_events(date="2026-12-21")), 1)
+        self.assertEqual(self.store.list_events(date="2026-12-22"), [])
+
+        multi = self.store.create_event("Trip", "2026-12-24", "2026-12-26", all_day=True)
+        self.assertEqual(len(self.store.list_events(date="2026-12-25")), 1)
+        self.assertEqual(len(self.store.list_events(date="2026-12-27")), 0)
+
+        timed = self.store.update_event(event["id"], all_day=False, start="2026-12-21T18:00", end="2026-12-21T20:00")
+        self.assertFalse(timed["all_day"])
+        self.assertEqual(timed["start"], "2026-12-21T18:00")
+        # Switching back without an end uses the start day.
+        day_again = self.store.update_event(event["id"], all_day=True)
+        self.assertEqual((day_again["start"], day_again["end"]), ("2026-12-21", "2026-12-21"))
+        self.assertEqual(multi["id"], multi["id"])
+
+    def test_daily_and_weekly_repeat(self) -> None:
+        daily = self.store.create_event("Standup", "2026-12-21T09:00", repeat="daily")
+        self.assertEqual(len(self.store.list_events(date="2026-12-21")), 1)
+        self.assertEqual(len(self.store.list_events(date="2026-12-25")), 1)
+        self.assertEqual(self.store.list_events(date="2026-12-25")[0]["id"], daily["id"])
+        self.assertEqual(len(self.store.list_events(start="2026-12-21", end="2026-12-27")), 7)
+        self.assertEqual(len(self.store.list_events(date="2026-12-20")), 0)
+
+        weekly = self.store.create_event("Gym", "2026-12-21T18:00", "2026-12-21T19:00", repeat="weekly")
+        week_ids = [event["id"] for event in self.store.list_events(date="2026-12-28")]
+        self.assertIn(weekly["id"], week_ids)
+        self.assertEqual(len(week_ids), 2)
+        self.assertEqual([event["id"] for event in self.store.list_events(date="2026-12-22")], [daily["id"]])
+        upcoming = self.store.upcoming_events("2026-12-21T08:00", limit=4)
+        self.assertEqual([event["start"] for event in upcoming[:3]], ["2026-12-21T09:00", "2026-12-21T18:00", "2026-12-22T09:00"])
+
+        all_day_daily = self.store.create_event("Streak", "2026-12-21", all_day=True, repeat="daily")
+        day_ids = [event["id"] for event in self.store.list_events(date="2026-12-23")]
+        self.assertIn(all_day_daily["id"], day_ids)
+        self.assertEqual(len(day_ids), 2)
+
+        stopped = self.store.update_event(daily["id"], repeat="none")
+        self.assertEqual(stopped["repeat"], "none")
+        self.assertEqual([event["id"] for event in self.store.list_events(date="2026-12-25")], [all_day_daily["id"]])
+
+    def test_search_events(self) -> None:
+        self.store.create_event("Dentist", "2026-12-21T10:00", notes="Bring insurance card")
+        self.store.create_event("Lunch", "2026-12-22T12:00")
+        self.assertEqual(len(self.store.search_events("dent")), 1)
+        self.assertEqual(self.store.search_events("insurance")[0]["title"], "Dentist")
+        self.assertEqual(self.store.search_events("nothing"), [])
 
 
 class TodoStoreTests(unittest.TestCase):
@@ -111,6 +168,13 @@ class TodoStoreTests(unittest.TestCase):
         with self.assertRaises(CalendarError):
             self.store.update_todo(self.store.create_todo("X")["id"], done="yes")
 
+    def test_search_todos(self) -> None:
+        self.store.create_todo("Fix login bug", notes="Check token refresh")
+        self.store.create_todo("Write docs")
+        self.assertEqual([todo["title"] for todo in self.store.search_todos("login")], ["Fix login bug"])
+        self.assertEqual([todo["title"] for todo in self.store.search_todos("TOKEN")], ["Fix login bug"])
+        self.assertEqual(self.store.search_todos("zzz"), [])
+
     def test_data_persists_in_file(self) -> None:
         created = self.store.create_todo("Persisted")
         second = TodoStore(self.store.path)
@@ -118,66 +182,60 @@ class TodoStoreTests(unittest.TestCase):
 
 
 class StdioTests(unittest.TestCase):
+    def run_stdio(self, messages: list[dict], data_path: Path, todos_path: Path) -> dict:
+        stdin = "".join(json.dumps(message) + "\n" for message in messages)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "server.py"), "--data", str(data_path), "--todos", str(todos_path)],
+            input=stdin, capture_output=True, text=True, timeout=20, check=True,
+        )
+        return {item["id"]: item for item in (json.loads(line) for line in result.stdout.splitlines())}
+
     def test_stdio_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             data_path = Path(tmp) / "events.json"
             todos_path = Path(tmp) / "todos.json"
-            messages = [
+            raw = self.run_stdio([
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "create_event", "arguments": {"title": "Call", "start": "2026-12-21T15:00"}}},
                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "list_events", "arguments": {"date": "2026-12-21"}}},
                 {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "create_todo", "arguments": {"title": "Ship it", "due": "2026-12-31"}}},
-                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "update_todo", "arguments": {"id": "__ID__", "title": "Ship it now"}}},
-                {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "complete_todo", "arguments": {"id": "__ID__"}}},
-                {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "list_todos", "arguments": {"status": "done"}}},
-                {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "delete_todo", "arguments": {"id": "__ID__"}}},
-            ]
-            result = subprocess.run(
-                [sys.executable, str(ROOT / "server.py"), "--data", str(data_path), "--todos", str(todos_path)],
-                input="", capture_output=True, text=True, timeout=20, check=True,
-            )
-            self.assertEqual(result.stdout, "")
-            # First run creates the ids; run twice so the todo flow has a real id.
-            stdin = "".join(json.dumps(message) + "\n" for message in messages)
-            result = subprocess.run(
-                [sys.executable, str(ROOT / "server.py"), "--data", str(data_path), "--todos", str(todos_path)],
-                input=stdin, capture_output=True, text=True, timeout=20, check=True,
-            )
-            raw = {item["id"]: item for item in (json.loads(line) for line in result.stdout.splitlines())}
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "ship"}}},
+            ], data_path, todos_path)
             self.assertEqual(raw[1]["result"]["serverInfo"]["name"], "local-calendar")
             names = {tool["name"] for tool in raw[2]["result"]["tools"]}
             self.assertEqual(names, {
-                "create_event", "list_events", "update_event", "delete_event", "upcoming_events",
+                "create_event", "list_events", "update_event", "delete_event", "upcoming_events", "search",
                 "create_todo", "list_todos", "complete_todo", "update_todo", "delete_todo",
             })
             created_event = json.loads(raw[3]["result"]["content"][0]["text"])
             listed = json.loads(raw[4]["result"]["content"][0]["text"])
             self.assertEqual(created_event["id"], listed[0]["id"])
             todo = json.loads(raw[5]["result"]["content"][0]["text"])
-            self.assertTrue(data_path.exists())
-            self.assertTrue(todos_path.exists())
+            found = json.loads(raw[6]["result"]["content"][0]["text"])
+            self.assertEqual([item["id"] for item in found["todos"]], [todo["id"]])
+            self.assertEqual(found["events"], [])
 
-            todo_messages = [message for message in messages[5:]]
-            for message in todo_messages:
-                if "arguments" in message.get("params", {}):
-                    message["params"]["arguments"]["id"] = todo["id"]
-            stdin = "".join(json.dumps(message) + "\n" for message in todo_messages)
-            result = subprocess.run(
-                [sys.executable, str(ROOT / "server.py"), "--data", str(data_path), "--todos", str(todos_path)],
-                input=stdin, capture_output=True, text=True, timeout=20, check=True,
-            )
-            answers = [json.loads(line) for line in result.stdout.splitlines()]
-            updated = json.loads(answers[1]["result"]["content"][0]["text"])
-            self.assertEqual(updated["title"], "Ship it now")
-            self.assertTrue(updated["due"] == "2026-12-31")
-            completed = json.loads(answers[2]["result"]["content"][0]["text"])
-            self.assertTrue(completed["done"])
-            done_list = json.loads(answers[3]["result"]["content"][0]["text"])
-            self.assertEqual([item["id"] for item in done_list], [todo["id"]])
-            deleted = json.loads(answers[4]["result"]["content"][0]["text"])
-            self.assertEqual(deleted["id"], todo["id"])
+            todo_id = todo["id"]
+            raw = self.run_stdio([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "update_todo", "arguments": {"id": todo_id, "title": "Ship it now"}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "complete_todo", "arguments": {"id": todo_id}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_todos", "arguments": {"status": "done"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "delete_todo", "arguments": {"id": todo_id}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "create_event", "arguments": {"title": "Standup", "start": "2026-12-21T09:00", "all_day": False, "repeat": "daily"}}},
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "list_events", "arguments": {"date": "2026-12-23"}}},
+            ], data_path, todos_path)
+            updated = json.loads(raw[1]["result"]["content"][0]["text"])
+            self.assertEqual((updated["title"], updated["due"]), ("Ship it now", "2026-12-31"))
+            self.assertTrue(json.loads(raw[2]["result"]["content"][0]["text"])["done"])
+            done_list = json.loads(raw[3]["result"]["content"][0]["text"])
+            self.assertEqual([item["id"] for item in done_list], [todo_id])
+            self.assertEqual(json.loads(raw[4]["result"]["content"][0]["text"])["id"], todo_id)
+            daily = json.loads(raw[5]["result"]["content"][0]["text"])
+            self.assertEqual(daily["repeat"], "daily")
+            repeated = json.loads(raw[6]["result"]["content"][0]["text"])
+            self.assertEqual([item["id"] for item in repeated], [daily["id"]])
 
 
 class HttpTests(unittest.TestCase):
@@ -209,8 +267,8 @@ class HttpTests(unittest.TestCase):
     def test_ui_and_mcp(self) -> None:
         status, page = self.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn("Local Calendar", page)
-        self.assertIn("To-dos", page)
+        for text in ("Local Calendar", "To-dos", "Month", "Week", "All day", "Overdue"):
+            self.assertIn(text, page)
         status, payload = self.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(status, 200)
         self.assertEqual(payload["result"]["serverInfo"]["name"], "local-calendar")
@@ -229,6 +287,31 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         status, events = self.request("GET", "/api/events?date=2026-12-21")
         self.assertEqual((status, events), (200, []))
+
+    def test_rest_all_day_and_repeat(self) -> None:
+        status, all_day = self.request("POST", "/api/events", {"title": "Holiday", "start": "2026-12-21", "all_day": True})
+        self.assertEqual(status, 201)
+        self.assertTrue(all_day["all_day"])
+        status, weekly = self.request("POST", "/api/events", {"title": "Gym", "start": "2026-12-21T18:00", "end": "2026-12-21T19:00", "repeat": "weekly"})
+        self.assertEqual(status, 201)
+        self.assertEqual(weekly["repeat"], "weekly")
+        status, events = self.request("GET", "/api/events?date=2026-12-28")
+        self.assertEqual((status, [item["id"] for item in events]), (200, [weekly["id"]]))
+        status, changed = self.request("PATCH", f"/api/events/{weekly['id']}", {"repeat": "none", "all_day": True, "start": "2026-12-28", "end": "2026-12-28"})
+        self.assertEqual((status, changed["repeat"], changed["all_day"]), (200, "none", True))
+        status, bad = self.request("POST", "/api/events", {"title": "Bad", "start": "2026-12-21T10:00", "repeat": "yearly"})
+        self.assertEqual(status, 400)
+
+    def test_search_endpoint(self) -> None:
+        self.request("POST", "/api/events", {"title": "Dentist", "start": "2026-12-21T10:00", "notes": "Bring card"})
+        self.request("POST", "/api/todos", {"title": "Send invoice", "notes": "Dentist bill"})
+        status, result = self.request("GET", "/api/search?q=dentist")
+        self.assertEqual(status, 200)
+        self.assertEqual((len(result["events"]), len(result["todos"])), (1, 1))
+        status, result = self.request("GET", "/api/search?q=")
+        self.assertEqual((status, result), (200, {"events": [], "todos": []}))
+        status, result = self.request("GET", "/api/search?q=nothing-matches")
+        self.assertEqual((status, result), (200, {"events": [], "todos": []}))
 
     def test_todo_rest_api(self) -> None:
         status, todo = self.request("POST", "/api/todos", {"title": "Pay bills", "due": "2026-12-28", "notes": "Bank transfer"})

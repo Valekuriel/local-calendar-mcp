@@ -5,107 +5,274 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Local Calendar</title>
   <style>
-    :root { color-scheme: light dark; --line: #8884; --accent: #2f6fde; }
+    :root {
+      color-scheme: dark;
+      --bg: #191b1e;
+      --panel: #222529;
+      --panel-2: #282c31;
+      --line: #34383e;
+      --line-soft: #2c3035;
+      --text: #e4e6e8;
+      --muted: #979da4;
+      --accent: #4c8dd8;
+      --accent-dark: #2f5f96;
+      --danger: #c85a5a;
+      --today-bg: #263443;
+      --hour: 36px;
+      --radius: 4px;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font: 15px/1.45 system-ui, sans-serif; }
-    main { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; }
-    h1 { font-size: 1.4rem; margin: 0 0 12px; }
-    h2 { font-size: 1rem; margin: 18px 0 8px; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
-    .tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .hidden { display: none; }
-    .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-    .bar .day { flex: 1; text-align: center; font-weight: 600; }
-    button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 18px; }
-    .row { display: flex; gap: 8px; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); }
+    body { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 9px; cursor: pointer; }
+    button:hover { background: #30353b; }
+    button.primary { background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
+    button.primary:hover { background: var(--accent); }
+    button.danger { color: #f0b0b0; border-color: #5a3a3a; }
+    button.active { background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
+    input, select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 7px; width: 100%; }
+    input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+    input[type="date"], input[type="time"] { color-scheme: dark; }
+    .hidden { display: none !important; }
+    .error { color: #e08a8a; min-height: 1.2em; margin: 6px 0; font-size: 12px; }
+    .hint { color: var(--muted); font-size: 11px; margin: 0; }
+
+    /* Header */
+    .top { display: flex; align-items: center; gap: 14px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .brand h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+    .clock { color: var(--muted); font-size: 12px; }
+    .search-wrap { flex: 1; min-width: 180px; max-width: 420px; margin-left: auto; }
+    .search-wrap input { background: var(--bg); }
+
+    .search-panel { margin: 0 16px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); max-height: 50vh; overflow: auto; }
+    .search-panel h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 8px 0 4px; font-weight: 600; }
+    .search-item { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 5px 6px; border-radius: var(--radius); }
+    .search-item:hover { background: var(--panel-2); }
+    .search-item .meta { color: var(--muted); font-size: 11px; }
+
+    /* Toolbar */
+    .toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line-soft); }
+    .tabs, .period, .tools { display: flex; align-items: center; gap: 4px; }
+    .period-title { min-width: 150px; text-align: center; font-weight: 600; padding: 0 4px; }
+    .tools { margin-left: auto; }
+
+    .view { padding: 10px 16px 28px; }
+
+    /* Month view */
+    .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--line-soft); gap: 1px; }
+    .dow { background: var(--panel); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 5px 6px; text-align: center; }
+    .mcell { background: var(--bg); min-height: 88px; padding: 4px 5px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+    .mcell:hover { background: #1d2024; }
+    .mcell.other { opacity: .45; }
+    .mcell.today { background: var(--today-bg); }
+    .mcell-head { display: flex; align-items: center; justify-content: space-between; }
+    .daynum { background: transparent; border: 0; padding: 1px 4px; font-weight: 600; font-size: 12px; min-width: 22px; text-align: center; border-radius: 50%; }
+    .daynum:hover { background: var(--panel-2); }
+    .mcell.today .daynum { background: var(--accent); color: #fff; }
+    .chips { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .chip { display: block; width: 100%; text-align: left; border: 0; border-radius: 3px; padding: 2px 5px; color: #fff; font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+    .chip:hover { filter: brightness(1.15); background: inherit; }
+    .more { color: var(--muted); font-size: 10px; padding: 0 4px; }
+
+    /* Time grid (week and day) */
+    .tg-scroll { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); max-height: calc(100vh - 170px); }
+    .timegrid { min-width: 0; }
+    .timegrid.week { min-width: 640px; }
+    .tg-head, .tg-allday { display: grid; grid-template-columns: 46px repeat(var(--cols), minmax(0, 1fr)); background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+    .tg-corner { border-right: 1px solid var(--line); }
+    .tg-dayhead { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 4px 2px; border: 0; border-left: 1px solid var(--line); border-radius: 0; background: transparent; }
+    .tg-dayhead:hover { background: var(--panel-2); }
+    .tg-dow { font-size: 10px; text-transform: uppercase; color: var(--muted); letter-spacing: .05em; }
+    .tg-num { font-weight: 600; font-size: 13px; min-width: 22px; text-align: center; border-radius: 50%; }
+    .tg-dayhead.today .tg-num { background: var(--accent); color: #fff; }
+    .tg-allday { top: auto; position: sticky; z-index: 1; border-bottom: 1px solid var(--line); }
+    .tg-allday-label { font-size: 10px; color: var(--muted); padding: 4px 4px 0 0; text-align: right; border-right: 1px solid var(--line); }
+    .tg-allday-cell { border-left: 1px solid var(--line); padding: 2px 3px; display: flex; flex-direction: column; gap: 2px; min-height: 22px; min-width: 0; }
+    .tg-body { display: grid; grid-template-columns: 46px repeat(var(--cols), minmax(0, 1fr)); }
+    .tg-labels { border-right: 1px solid var(--line); }
+    .hlabel { height: var(--hour); font-size: 10px; color: var(--muted); text-align: right; padding: 0 4px; transform: translateY(-5px); }
+    .tg-col { position: relative; border-left: 1px solid var(--line); height: calc(24 * var(--hour)); background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px); background-size: 100% var(--hour); }
+    .tg-col.today { background-color: rgba(38, 52, 67, .35); }
+    .tg-event { position: absolute; border: 0; border-radius: 3px; padding: 2px 4px; color: #fff; font-size: 11px; line-height: 1.25; text-align: left; overflow: hidden; cursor: pointer; z-index: 1; box-shadow: inset 2px 0 0 rgba(0, 0, 0, .25); }
+    .tg-event:hover { filter: brightness(1.15); background: inherit; }
+    .tg-event .t { opacity: .85; font-size: 10px; display: block; }
+
+    /* To-dos */
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; display: grid; gap: 6px; margin-bottom: 10px; }
+    .row { display: flex; gap: 6px; }
     .row > * { flex: 1; min-width: 0; }
-    .actions { display: flex; gap: 8px; align-items: center; }
-    input, textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; width: 100%; }
-    input[type="checkbox"] { width: 18px; height: 18px; flex: none; cursor: pointer; }
-    ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-    li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
-    .time { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
-    .body { flex: 1; min-width: 0; }
-    .title { font-weight: 600; overflow-wrap: anywhere; }
-    .done .title { text-decoration: line-through; opacity: .65; }
-    .meta, .notes { opacity: .75; font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .empty { opacity: .7; padding: 8px 0; }
-    .del { padding: 2px 8px; }
-    .error { color: #d33; min-height: 1.2em; margin: 0 0 10px; }
+    .row > button { flex: none; }
+    .filters { display: flex; gap: 4px; margin-bottom: 8px; }
+    .todo-section h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 5px; font-weight: 600; }
+    .todo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .todo { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+    .todo input[type="checkbox"] { margin-top: 2px; flex: none; }
+    .todo .body { flex: 1; min-width: 0; }
+    .todo .title { font-weight: 600; overflow-wrap: anywhere; }
+    .todo.done .title { text-decoration: line-through; color: var(--muted); }
+    .todo .meta { color: var(--muted); font-size: 11px; }
+    .todo .meta.overdue { color: #e08a8a; font-weight: 600; }
+    .todo .notes { color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .todo .actions { display: flex; gap: 4px; flex: none; }
+    .todo button { padding: 2px 7px; font-size: 12px; }
+    .empty { color: var(--muted); padding: 10px 2px; font-size: 12px; }
+
+    /* Modals */
+    .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); display: flex; align-items: center; justify-content: center; padding: 14px; z-index: 10; }
+    .sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; width: 100%; max-width: 420px; padding: 14px; display: grid; gap: 8px; max-height: 92vh; overflow: auto; }
+    .sheet h2 { font-size: 14px; margin: 0 0 2px; }
+    .sheet label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+    .sheet label input, .sheet label select, .sheet label textarea { color: var(--text); }
+    .inline { display: flex; gap: 10px; align-items: end; }
+    .inline > label { flex: 1; }
+    .check { display: flex !important; align-items: center; gap: 6px; color: var(--text) !important; padding-bottom: 5px; white-space: nowrap; }
+    .modal-actions { display: flex; gap: 6px; margin-top: 4px; }
+    .modal-actions button[type="submit"] { margin-right: auto; }
+
+    @media (max-width: 640px) {
+      .top { padding: 8px 10px; gap: 6px; }
+      .search-wrap { max-width: none; min-width: 100%; margin-left: 0; }
+      .toolbar { padding: 8px 10px; gap: 6px; }
+      .tabs button { padding: 5px 8px; }
+      .period { order: 3; width: 100%; }
+      .period-title { flex: 1; min-width: 0; }
+      .tools { margin-left: 0; }
+      .view { padding: 8px 8px 24px; }
+      .mcell { min-height: 62px; padding: 2px 3px; }
+      .chip { font-size: 10px; padding: 1px 3px; }
+      .more { font-size: 9px; }
+      .tg-scroll { max-height: calc(100vh - 210px); }
+      :root { --hour: 32px; }
+    }
   </style>
 </head>
 <body>
-<main>
-  <h1>Local Calendar</h1>
-  <nav class="tabs">
-    <button id="tabDay" class="active" data-tab="day">Day</button>
-    <button id="tabTodos" data-tab="todos">To-dos</button>
-  </nav>
+<header class="top">
+  <div class="brand">
+    <h1>Local Calendar</h1>
+    <div class="clock" id="clock"></div>
+  </div>
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="Search events and to-dos  ( / )" autocomplete="off" aria-label="Search events and to-dos">
+  </div>
+</header>
+<div id="searchPanel" class="search-panel hidden"></div>
 
-  <section id="dayView">
-    <div class="bar">
-      <button id="prev" aria-label="Previous day">&#8592;</button>
-      <div class="day" id="dayLabel"></div>
-      <button id="next" aria-label="Next day">&#8594;</button>
-      <button id="today">Today</button>
+<nav class="toolbar">
+  <div class="tabs" role="tablist">
+    <button type="button" data-view="month">Month</button>
+    <button type="button" data-view="week">Week</button>
+    <button type="button" data-view="day">Day</button>
+    <button type="button" data-view="todos">To-dos</button>
+  </div>
+  <div class="period" id="periodNav">
+    <button type="button" id="prevBtn" aria-label="Previous">&#8249;</button>
+    <div class="period-title" id="periodTitle"></div>
+    <button type="button" id="nextBtn" aria-label="Next">&#8250;</button>
+    <button type="button" id="todayBtn">Today</button>
+  </div>
+  <div class="tools">
+    <button type="button" id="newEventBtn" class="primary">+ Event</button>
+  </div>
+</nav>
+
+<main class="view" id="view"></main>
+<p class="error hidden" id="globalError" style="padding: 0 16px;"></p>
+
+<!-- Event modal -->
+<div class="modal hidden" id="eventModal" role="dialog" aria-modal="true" aria-labelledby="eventModalTitle">
+  <form class="sheet" id="eventForm">
+    <h2 id="eventModalTitle">New event</h2>
+    <label>Title
+      <input id="evTitle" required maxlength="200" autocomplete="off">
+    </label>
+    <div class="inline">
+      <label class="check"><input type="checkbox" id="evAllDay"> All day</label>
+      <label>Repeat
+        <select id="evRepeat">
+          <option value="none">No repeat</option>
+          <option value="daily">Daily</option>
+          <option value="weekly">Weekly</option>
+        </select>
+      </label>
     </div>
-    <form id="eventForm">
-      <input id="eventTitle" placeholder="Title" required maxlength="200">
-      <div class="row">
-        <input id="eventStart" type="time" required>
-        <input id="eventEnd" type="time" required>
-      </div>
-      <textarea id="eventNotes" rows="2" placeholder="Notes (optional)"></textarea>
-      <div class="actions">
-        <button class="primary" id="eventSubmit" type="submit">Add event</button>
-        <button id="eventCancel" type="button" class="hidden">Cancel</button>
-      </div>
-    </form>
-    <p class="error" id="eventError" role="alert"></p>
-    <ul id="eventList"></ul>
-  </section>
+    <label>Date
+      <input type="date" id="evDate" required>
+    </label>
+    <div class="row" id="evTimes">
+      <label>Start
+        <input type="time" id="evStart" required>
+      </label>
+      <label>End
+        <input type="time" id="evEnd" required>
+      </label>
+    </div>
+    <label>Notes
+      <textarea id="evNotes" rows="3"></textarea>
+    </label>
+    <p class="hint hidden" id="evHint">Changes apply to the whole series.</p>
+    <p class="error" id="evError"></p>
+    <div class="modal-actions">
+      <button type="submit" class="primary">Save</button>
+      <button type="button" id="evDelete" class="danger">Delete</button>
+      <button type="button" data-close="eventModal">Cancel</button>
+    </div>
+  </form>
+</div>
 
-  <section id="todosView" class="hidden">
-    <form id="todoForm">
-      <input id="todoTitle" placeholder="To-do title" required maxlength="200">
-      <div class="row">
-        <input id="todoDue" type="date" aria-label="Due date (optional)">
-      </div>
-      <textarea id="todoNotes" rows="2" placeholder="Notes (optional)"></textarea>
-      <div class="actions">
-        <button class="primary" type="submit">Add to-do</button>
-      </div>
-    </form>
-    <p class="error" id="todoError" role="alert"></p>
-    <h2 id="openHeading">Open</h2>
-    <ul id="openList"></ul>
-    <h2 id="doneHeading">Done</h2>
-    <ul id="doneList"></ul>
-  </section>
-</main>
+<!-- To-do modal -->
+<div class="modal hidden" id="todoModal" role="dialog" aria-modal="true" aria-labelledby="todoModalTitle">
+  <form class="sheet" id="todoFormModal">
+    <h2 id="todoModalTitle">Edit to-do</h2>
+    <label>Title
+      <input id="tdTitle" required maxlength="200" autocomplete="off">
+    </label>
+    <label>Due date (optional)
+      <input type="date" id="tdDue">
+    </label>
+    <label>Notes
+      <textarea id="tdNotes" rows="3"></textarea>
+    </label>
+    <label class="check"><input type="checkbox" id="tdDone"> Done</label>
+    <p class="error" id="tdError"></p>
+    <div class="modal-actions">
+      <button type="submit" class="primary">Save</button>
+      <button type="button" id="tdDelete" class="danger">Delete</button>
+      <button type="button" data-close="todoModal">Cancel</button>
+    </div>
+  </form>
+</div>
+
 <script>
-const state = { day: todayString(), editingEventId: null };
+"use strict";
+
+const PALETTE = ["#3f6ea8", "#3d7f6a", "#8a5a9e", "#a5683b", "#9c4a5a", "#5a6f9c", "#6b7f43", "#7c5a4d"];
+const HOUR_H = 36;
+const state = { view: "month", date: todayISO(), todoFilter: "all", editingEvent: null, editingTodo: null };
+
 const $ = (id) => document.getElementById(id);
 
-function todayString() {
-  const d = new Date();
-  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
-}
+/* Date helpers */
+const pad = (n) => String(n).padStart(2, "0");
+function isoOf(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+function todayISO() { return isoOf(new Date()); }
+function parseISO(iso) { const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d); }
+function addDaysISO(iso, n) { const d = parseISO(iso); d.setDate(d.getDate() + n); return isoOf(d); }
+function startOfWeekISO(iso) { const d = parseISO(iso); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoOf(d); }
+function fmtLong(iso) { return parseISO(iso).toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" }); }
+function fmtMonth(iso) { return parseISO(iso).toLocaleDateString(undefined, { month: "long", year: "numeric" }); }
+function fmtShort(iso) { return parseISO(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
+function timeOf(dt) { return dt.slice(11, 16); }
 
-function shiftDay(iso, delta) {
-  const [y, m, d] = iso.split("-").map(Number);
-  const date = new Date(y, m - 1, d + delta);
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-}
-
-function el(tag, className, text) {
+/* DOM helpers */
+function el(tag, cls, text) {
   const node = document.createElement(tag);
-  if (className) node.className = className;
+  if (cls) node.className = cls;
   if (text !== undefined) node.textContent = text;
   return node;
 }
+function clear(node) { node.replaceChildren(); }
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -113,132 +280,250 @@ async function api(path, options) {
   if (!response.ok) throw new Error(data.error || ("Request failed: " + response.status));
   return data;
 }
-
-function showError(id, message) {
-  $(id).textContent = message || "";
+function jsonOptions(method, payload) {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) };
+}
+function showError(message) {
+  const node = $("globalError");
+  node.textContent = message || "";
+  node.classList.toggle("hidden", !message);
 }
 
-/* Tabs */
-document.querySelectorAll(".tabs button").forEach((button) => {
-  button.addEventListener("click", () => {
-    const tab = button.dataset.tab;
-    document.querySelectorAll(".tabs button").forEach((other) => other.classList.toggle("active", other === button));
-    $("dayView").classList.toggle("hidden", tab !== "day");
-    $("todosView").classList.toggle("hidden", tab !== "todos");
-    if (tab === "day") loadDay(); else loadTodos();
-  });
-});
-
-/* Events */
-function resetEventForm() {
-  state.editingEventId = null;
-  $("eventForm").reset();
-  $("eventSubmit").textContent = "Add event";
-  $("eventCancel").classList.add("hidden");
+function colorFor(id) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return PALETTE[hash % PALETTE.length];
 }
 
-function startEventEdit(event) {
-  state.editingEventId = event.id;
-  $("eventTitle").value = event.title;
-  $("eventStart").value = event.start.slice(11);
-  $("eventEnd").value = event.end.slice(11);
-  $("eventNotes").value = event.notes || "";
-  $("eventSubmit").textContent = "Save changes";
-  $("eventCancel").classList.remove("hidden");
-  $("eventTitle").focus();
+/* Event spans and chips */
+function eventSpan(ev) {
+  const start = ev.start.slice(0, 10);
+  if (ev.all_day) { const end = (ev.end || start).slice(0, 10); return [start, end >= start ? end : start]; }
+  const end = ev.end.slice(0, 10);
+  return [start, end > start ? end : start];
+}
+function coversDay(ev, iso) { const [s, e] = eventSpan(ev); return s <= iso && iso <= e; }
+
+function eventChip(ev, withTime) {
+  const chip = el("button", "chip");
+  chip.type = "button";
+  chip.style.background = colorFor(ev.id);
+  const repeat = ev.repeat && ev.repeat !== "none" ? "\u21bb " : "";
+  const prefix = withTime === false || ev.all_day ? "" : timeOf(ev.start) + " ";
+  chip.textContent = repeat + prefix + ev.title;
+  chip.title = ev.title + " \u2013 click to edit";
+  chip.addEventListener("click", (e) => { e.stopPropagation(); openEventModal(ev); });
+  return chip;
 }
 
-async function loadDay() {
-  const [y, m, d] = state.day.split("-").map(Number);
-  const date = new Date(y, m - 1, d);
-  $("dayLabel").textContent = date.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-  const list = $("eventList");
-  list.replaceChildren();
+/* Header and navigation */
+function renderClock() {
+  $("clock").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+}
+
+function setView(view) {
+  state.view = view;
+  render();
+}
+
+function shiftPeriod(delta) {
+  if (state.view === "todos") return;
+  if (state.view === "month") {
+    const d = parseISO(state.date);
+    const day = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + delta);
+    const max = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    state.date = isoOf(new Date(d.getFullYear(), d.getMonth(), Math.min(day, max)));
+  } else if (state.view === "week") {
+    state.date = addDaysISO(state.date, 7 * delta);
+  } else {
+    state.date = addDaysISO(state.date, delta);
+  }
+  render();
+}
+
+function periodLabel() {
+  if (state.view === "month") return fmtMonth(state.date);
+  if (state.view === "day") return fmtLong(state.date);
+  if (state.view === "week") {
+    const start = startOfWeekISO(state.date);
+    const end = addDaysISO(start, 6);
+    if (start.slice(0, 4) === end.slice(0, 4)) return fmtShort(start) + " \u2013 " + fmtShort(end) + ", " + end.slice(0, 4);
+    return fmtShort(start) + ", " + start.slice(0, 4) + " \u2013 " + fmtShort(end) + ", " + end.slice(0, 4);
+  }
+  return "To-dos";
+}
+
+async function render() {
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
+  $("periodNav").classList.toggle("hidden", state.view === "todos");
+  $("newEventBtn").classList.toggle("hidden", state.view === "todos");
+  $("periodTitle").textContent = periodLabel();
+  showError("");
   try {
-    const events = await api("/api/events?date=" + encodeURIComponent(state.day));
-    showError("eventError", "");
-    if (state.editingEventId && !events.some((event) => event.id === state.editingEventId)) resetEventForm();
-    if (events.length === 0) {
-      const empty = el("div", "empty", "No events on this day.");
-      const item = el("li");
-      item.append(empty);
-      list.append(item);
-      return;
-    }
-    for (const event of events) {
-      const item = el("li");
-      const time = el("div", "time", event.start.slice(11) + " - " + event.end.slice(11));
-      const body = el("div", "body");
-      body.append(el("div", "title", event.title));
-      if (event.notes) body.append(el("div", "notes", event.notes));
-      const edit = el("button", "edit", "Edit");
-      edit.setAttribute("aria-label", "Edit " + event.title);
-      edit.addEventListener("click", () => startEventEdit(event));
-      const del = el("button", "del", "\u00d7");
-      del.title = "Delete event";
-      del.setAttribute("aria-label", "Delete " + event.title);
-      del.addEventListener("click", () => removeEvent(event.id));
-      item.append(time, body, edit, del);
-      list.append(item);
-    }
+    if (state.view === "month") await renderMonth();
+    else if (state.view === "week") await renderTimeView(7);
+    else if (state.view === "day") await renderTimeView(1);
+    else await renderTodos();
   } catch (err) {
-    showError("eventError", err.message);
+    showError(err.message);
   }
 }
 
-async function removeEvent(id) {
-  if (!confirm("Delete this event?")) return;
-  try {
-    await api("/api/events/" + encodeURIComponent(id), { method: "DELETE" });
-    if (state.editingEventId === id) resetEventForm();
-    await loadDay();
-  } catch (err) {
-    showError("eventError", err.message);
+/* Month view */
+async function renderMonth() {
+  const view = $("view");
+  clear(view);
+  const first = state.date.slice(0, 8) + "01";
+  const gridStart = startOfWeekISO(first);
+  const gridEnd = addDaysISO(gridStart, 41);
+  const events = await api("/api/events?start=" + gridStart + "&end=" + gridEnd);
+  const byDay = new Map();
+  for (const ev of events) {
+    const [s, e] = eventSpan(ev);
+    for (let cur = s, guard = 0; cur <= e && guard < 400; cur = addDaysISO(cur, 1), guard++) {
+      if (cur < gridStart || cur > gridEnd) continue;
+      if (!byDay.has(cur)) byDay.set(cur, []);
+      byDay.get(cur).push(ev);
+    }
   }
+  const grid = el("div", "month-grid");
+  for (const name of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) grid.append(el("div", "dow", name));
+  const today = todayISO();
+  const monthKey = first.slice(0, 7);
+  for (let i = 0; i < 42; i++) {
+    const iso = addDaysISO(gridStart, i);
+    const cell = el("div", "mcell" + (iso.slice(0, 7) !== monthKey ? " other" : "") + (iso === today ? " today" : ""));
+    cell.dataset.date = iso;
+    const head = el("div", "mcell-head");
+    const num = el("button", "daynum", String(parseISO(iso).getDate()));
+    num.type = "button";
+    num.title = "Open day view";
+    num.addEventListener("click", (e) => { e.stopPropagation(); state.date = iso; state.view = "day"; render(); });
+    head.append(num);
+    cell.append(head);
+    const chips = el("div", "chips");
+    const list = byDay.get(iso) || [];
+    list.slice(0, 4).forEach((ev) => chips.append(eventChip(ev)));
+    if (list.length > 4) chips.append(el("div", "more", "+" + (list.length - 4) + " more"));
+    cell.append(chips);
+    cell.addEventListener("click", () => { state.date = iso; state.view = "day"; render(); });
+    grid.append(cell);
+  }
+  view.append(grid);
 }
 
-$("eventForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const editingId = state.editingEventId;
-  const payload = {
-    title: $("eventTitle").value,
-    start: state.day + "T" + $("eventStart").value,
-    end: state.day + "T" + $("eventEnd").value,
-    notes: $("eventNotes").value,
+/* Week and day views with hours */
+function timedOnDay(events, iso) {
+  const items = [];
+  for (const ev of events) {
+    if (ev.all_day) continue;
+    const [s, e] = eventSpan(ev);
+    if (iso < s || iso > e) continue;
+    let startMin;
+    if (s < iso) startMin = 0;
+    else startMin = Number(ev.start.slice(11, 13)) * 60 + Number(ev.start.slice(14, 16));
+    let endMin;
+    if (e > iso) endMin = 1440;
+    else {
+      endMin = Number(ev.end.slice(11, 13)) * 60 + Number(ev.end.slice(14, 16));
+      if (endMin <= startMin) endMin = 1440;
+    }
+    items.push({ ev, startMin, endMin: Math.max(endMin, startMin + 15) });
+  }
+  items.sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
+  let cluster = [];
+  let clusterEnd = -1;
+  const closeCluster = () => {
+    if (!cluster.length) return;
+    const lanes = [];
+    for (const item of cluster) {
+      let lane = lanes.findIndex((end) => end <= item.startMin);
+      if (lane === -1) { lane = lanes.length; lanes.push(0); }
+      lanes[lane] = item.endMin;
+      item.lane = lane;
+    }
+    for (const item of cluster) item.lanes = lanes.length;
+    cluster = [];
+    clusterEnd = -1;
   };
-  try {
-    if (editingId) {
-      await api("/api/events/" + encodeURIComponent(editingId), {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-    } else {
-      await api("/api/events", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-    }
-    resetEventForm();
-    await loadDay();
-  } catch (err) {
-    showError("eventError", err.message);
+  for (const item of items) {
+    if (cluster.length && item.startMin >= clusterEnd) closeCluster();
+    cluster.push(item);
+    clusterEnd = Math.max(clusterEnd, item.endMin);
   }
-});
+  closeCluster();
+  return items;
+}
 
-$("eventCancel").addEventListener("click", () => {
-  resetEventForm();
-  showError("eventError", "");
-});
+async function renderTimeView(dayCount) {
+  const view = $("view");
+  clear(view);
+  const start = dayCount === 7 ? startOfWeekISO(state.date) : state.date;
+  const days = [];
+  for (let i = 0; i < dayCount; i++) days.push(addDaysISO(start, i));
+  const events = await api("/api/events?start=" + days[0] + "&end=" + days[days.length - 1]);
+  const today = todayISO();
+  const scroll = el("div", "tg-scroll");
+  const grid = el("div", "timegrid" + (dayCount === 7 ? " week" : ""));
+  grid.style.setProperty("--cols", String(dayCount));
 
-$("prev").addEventListener("click", () => { state.day = shiftDay(state.day, -1); resetEventForm(); loadDay(); });
-$("next").addEventListener("click", () => { state.day = shiftDay(state.day, 1); resetEventForm(); loadDay(); });
-$("today").addEventListener("click", () => { state.day = todayString(); resetEventForm(); loadDay(); });
+  const head = el("div", "tg-head");
+  head.append(el("div", "tg-corner"));
+  for (const iso of days) {
+    const d = parseISO(iso);
+    const btn = el("button", "tg-dayhead" + (iso === today ? " today" : ""));
+    btn.type = "button";
+    btn.title = "Open day view";
+    btn.append(el("span", "tg-dow", d.toLocaleDateString(undefined, { weekday: "short" })));
+    btn.append(el("span", "tg-num", String(d.getDate())));
+    btn.addEventListener("click", () => { state.date = iso; state.view = "day"; render(); });
+    head.append(btn);
+  }
 
-/* To-dos */
-function todoItem(todo) {
-  const item = el("li", todo.done ? "done" : "");
+  const allDay = el("div", "tg-allday");
+  allDay.append(el("div", "tg-allday-label", "All day"));
+  for (const iso of days) {
+    const cell = el("div", "tg-allday-cell");
+    events.filter((ev) => ev.all_day && coversDay(ev, iso)).forEach((ev) => cell.append(eventChip(ev, false)));
+    allDay.append(cell);
+  }
+
+  const body = el("div", "tg-body");
+  const labels = el("div", "tg-labels");
+  for (let h = 0; h < 24; h++) labels.append(el("div", "hlabel", pad(h) + ":00"));
+  body.append(labels);
+  for (const iso of days) {
+    const col = el("div", "tg-col" + (iso === today ? " today" : ""));
+    for (const item of timedOnDay(events, iso)) {
+      const block = el("button", "tg-event");
+      block.type = "button";
+      block.style.background = colorFor(item.ev.id);
+      block.style.top = (item.startMin / 60 * HOUR_H) + "px";
+      block.style.height = Math.max(16, ((item.endMin - item.startMin) / 60 * HOUR_H) - 2) + "px";
+      block.style.left = "calc(" + (item.lane / item.lanes * 100) + "% + 1px)";
+      block.style.width = "calc(" + (100 / item.lanes) + "% - 3px)";
+      const repeat = item.ev.repeat && item.ev.repeat !== "none" ? "\u21bb " : "";
+      const t = el("span", "t", timeOf(item.ev.start) + (item.ev.repeat && item.ev.repeat !== "none" ? " \u21bb" : ""));
+      block.append(t, el("span", "title", repeat ? repeat + item.ev.title : item.ev.title));
+      block.title = item.ev.title + " \u2013 click to edit";
+      block.addEventListener("click", (e) => { e.stopPropagation(); openEventModal(item.ev); });
+      col.append(block);
+    }
+    body.append(col);
+  }
+  grid.append(head, allDay, body);
+  scroll.append(grid);
+  view.append(scroll);
+  const focusHour = (dayCount === 1 && state.date === today) ? Math.max(0, new Date().getHours() - 1) : 8;
+  scroll.scrollTop = focusHour * HOUR_H;
+}
+
+/* To-dos view */
+function renderTodoItem(todo, today) {
+  const item = el("li", "todo" + (todo.done ? " done" : ""));
+  item.dataset.id = todo.id;
   const box = document.createElement("input");
   box.type = "checkbox";
   box.checked = Boolean(todo.done);
@@ -246,84 +531,346 @@ function todoItem(todo) {
   box.addEventListener("change", () => setTodoDone(todo.id, box.checked));
   const body = el("div", "body");
   body.append(el("div", "title", todo.title));
-  if (todo.due) body.append(el("div", "meta", "Due " + todo.due));
+  if (todo.due) {
+    const overdue = !todo.done && todo.due < today;
+    body.append(el("div", "meta" + (overdue ? " overdue" : ""), overdue ? "Overdue \u00b7 " + todo.due : "Due " + todo.due));
+  }
   if (todo.notes) body.append(el("div", "notes", todo.notes));
-  const del = el("button", "del", "\u00d7");
+  const actions = el("div", "actions");
+  const edit = el("button", "", "Edit");
+  edit.type = "button";
+  edit.addEventListener("click", () => openTodoModal(todo));
+  const del = el("button", "danger", "\u00d7");
+  del.type = "button";
   del.title = "Delete to-do";
   del.setAttribute("aria-label", "Delete " + todo.title);
   del.addEventListener("click", () => removeTodo(todo.id));
-  item.append(box, body, del);
+  actions.append(edit, del);
+  item.append(box, body, actions);
   return item;
 }
 
-function renderTodoList(listId, todos, emptyText, headingId, label) {
-  const list = $(listId);
-  list.replaceChildren();
-  $(headingId).textContent = label + " (" + todos.length + ")";
+function todoSection(title, todos, today, emptyText) {
+  const section = el("section", "todo-section");
+  section.append(el("h3", "", title + " (" + todos.length + ")"));
   if (todos.length === 0) {
-    const item = el("li");
-    item.append(el("div", "empty", emptyText));
-    list.append(item);
-    return;
+    section.append(el("div", "empty", emptyText));
+    return section;
   }
-  for (const todo of todos) list.append(todoItem(todo));
+  const list = el("ul", "todo-list");
+  todos.forEach((todo) => list.append(renderTodoItem(todo, today)));
+  section.append(list);
+  return section;
 }
 
-async function loadTodos() {
-  try {
-    const todos = await api("/api/todos");
-    showError("todoError", "");
-    renderTodoList("openList", todos.filter((todo) => !todo.done), "No open to-dos.", "openHeading", "Open");
-    renderTodoList("doneList", todos.filter((todo) => todo.done), "No done to-dos yet.", "doneHeading", "Done");
-  } catch (err) {
-    showError("todoError", err.message);
+async function renderTodos() {
+  const view = $("view");
+  const todos = await api("/api/todos");
+  const today = todayISO();
+  const open = todos.filter((t) => !t.done);
+  const done = todos.filter((t) => t.done);
+  clear(view);
+  const form = document.createElement("form");
+  form.className = "card";
+  form.id = "todoAddForm";
+  form.innerHTML =
+    '<input id="todoTitle" placeholder="Add a to-do" required maxlength="200" autocomplete="off">' +
+    '<div class="row">' +
+    '<input type="date" id="todoDue" aria-label="Due date (optional)" title="Due date (optional)">' +
+    '<input id="todoNotes" placeholder="Notes (optional)" autocomplete="off">' +
+    '<button class="primary" type="submit">Add</button>' +
+    "</div>";
+  view.append(form);
+
+  const filters = el("div", "filters");
+  for (const [key, label, count] of [["all", "All", todos.length], ["open", "Open", open.length], ["done", "Done", done.length]]) {
+    const btn = el("button", state.todoFilter === key ? "active" : "", label + " " + count);
+    btn.type = "button";
+    btn.addEventListener("click", () => { state.todoFilter = key; renderTodos(); });
+    filters.append(btn);
   }
+  view.append(filters);
+  const errorLine = el("p", "error");
+  errorLine.id = "todoError";
+  view.append(errorLine);
+
+  if (state.todoFilter === "all" || state.todoFilter === "open") {
+    view.append(todoSection("Open", open, today, "No open to-dos."));
+  }
+  if (state.todoFilter === "all" || state.todoFilter === "done") {
+    view.append(todoSection("Done", done, today, "No done to-dos yet."));
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/todos", jsonOptions("POST", {
+        title: $("todoTitle").value,
+        due: $("todoDue").value,
+        notes: $("todoNotes").value,
+      }));
+      await renderTodos();
+      $("todoTitle").focus();
+    } catch (err) {
+      $("todoError").textContent = err.message;
+    }
+  });
 }
 
 async function setTodoDone(id, done) {
   try {
-    await api("/api/todos/" + encodeURIComponent(id), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ done }),
-    });
-    await loadTodos();
+    await api("/api/todos/" + encodeURIComponent(id), jsonOptions("PATCH", { done }));
   } catch (err) {
-    showError("todoError", err.message);
-    await loadTodos();
+    showError(err.message);
   }
+  await renderTodos();
 }
 
 async function removeTodo(id) {
   if (!confirm("Delete this to-do?")) return;
   try {
     await api("/api/todos/" + encodeURIComponent(id), { method: "DELETE" });
-    await loadTodos();
   } catch (err) {
-    showError("todoError", err.message);
+    showError(err.message);
+  }
+  await renderTodos();
+}
+
+/* Event modal */
+function syncAllDay() {
+  $("evTimes").classList.toggle("hidden", $("evAllDay").checked);
+  if (!$("evAllDay").checked) {
+    if (!$("evStart").value) $("evStart").value = "09:00";
+    if (!$("evEnd").value) $("evEnd").value = "10:00";
   }
 }
 
-$("todoForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
+function openEventModal(ev, defaultDate) {
+  state.editingEvent = ev || null;
+  $("eventModalTitle").textContent = ev ? "Edit event" : "New event";
+  $("evTitle").value = ev ? ev.title : "";
+  $("evAllDay").checked = ev ? Boolean(ev.all_day) : false;
+  $("evRepeat").value = ev && ev.repeat ? ev.repeat : "none";
+  $("evDate").value = ev ? ev.start.slice(0, 10) : (defaultDate || state.date);
+  if (ev && !ev.all_day) {
+    $("evStart").value = timeOf(ev.start);
+    $("evEnd").value = timeOf(ev.end);
+  } else {
+    $("evStart").value = "09:00";
+    $("evEnd").value = "10:00";
+  }
+  $("evNotes").value = ev ? (ev.notes || "") : "";
+  $("evDelete").classList.toggle("hidden", !ev);
+  $("evHint").classList.toggle("hidden", !(ev && ev.repeat && ev.repeat !== "none"));
+  $("evError").textContent = "";
+  syncAllDay();
+  $("eventModal").classList.remove("hidden");
+  $("evTitle").focus();
+}
+
+async function loadCurrentView() {
+  await render();
+}
+
+$("eventForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const editing = state.editingEvent;
+  const allDay = $("evAllDay").checked;
+  const date = $("evDate").value;
+  const payload = {
+    title: $("evTitle").value,
+    all_day: allDay,
+    repeat: $("evRepeat").value,
+    notes: $("evNotes").value,
+  };
+  if (allDay) {
+    payload.start = date;
+    payload.end = date;
+  } else {
+    const st = $("evStart").value;
+    const en = $("evEnd").value;
+    if (!st || !en) { $("evError").textContent = "Give a start and an end time."; return; }
+    payload.start = date + "T" + st;
+    payload.end = (en <= st ? addDaysISO(date, 1) : date) + "T" + en;
+  }
   try {
-    await api("/api/todos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: $("todoTitle").value,
-        due: $("todoDue").value,
-        notes: $("todoNotes").value,
-      }),
-    });
-    $("todoForm").reset();
-    await loadTodos();
+    if (editing) {
+      await api("/api/events/" + encodeURIComponent(editing.id), jsonOptions("PATCH", payload));
+    } else {
+      await api("/api/events", jsonOptions("POST", payload));
+    }
+    $("eventModal").classList.add("hidden");
+    await loadCurrentView();
   } catch (err) {
-    showError("todoError", err.message);
+    $("evError").textContent = err.message;
   }
 });
 
-loadDay();
+$("evDelete").addEventListener("click", async () => {
+  const editing = state.editingEvent;
+  if (!editing || !confirm("Delete this event?")) return;
+  try {
+    await api("/api/events/" + encodeURIComponent(editing.id), { method: "DELETE" });
+    $("eventModal").classList.add("hidden");
+    await loadCurrentView();
+  } catch (err) {
+    $("evError").textContent = err.message;
+  }
+});
+
+$("evAllDay").addEventListener("change", syncAllDay);
+
+/* To-do modal */
+function openTodoModal(todo) {
+  state.editingTodo = todo;
+  $("todoModalTitle").textContent = "Edit to-do";
+  $("tdTitle").value = todo.title;
+  $("tdDue").value = todo.due || "";
+  $("tdNotes").value = todo.notes || "";
+  $("tdDone").checked = Boolean(todo.done);
+  $("tdError").textContent = "";
+  $("todoModal").classList.remove("hidden");
+  $("tdTitle").focus();
+}
+
+$("todoFormModal").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const editing = state.editingTodo;
+  if (!editing) return;
+  try {
+    await api("/api/todos/" + encodeURIComponent(editing.id), jsonOptions("PATCH", {
+      title: $("tdTitle").value,
+      due: $("tdDue").value,
+      notes: $("tdNotes").value,
+      done: $("tdDone").checked,
+    }));
+    $("todoModal").classList.add("hidden");
+    await renderTodos();
+  } catch (err) {
+    $("tdError").textContent = err.message;
+  }
+});
+
+$("tdDelete").addEventListener("click", async () => {
+  const editing = state.editingTodo;
+  if (!editing || !confirm("Delete this to-do?")) return;
+  try {
+    await api("/api/todos/" + encodeURIComponent(editing.id), { method: "DELETE" });
+    $("todoModal").classList.add("hidden");
+    await renderTodos();
+  } catch (err) {
+    $("tdError").textContent = err.message;
+  }
+});
+
+function closeModals() {
+  $("eventModal").classList.add("hidden");
+  $("todoModal").classList.add("hidden");
+}
+document.querySelectorAll("[data-close]").forEach((btn) => btn.addEventListener("click", closeModals));
+[$("eventModal"), $("todoModal")].forEach((overlay) => {
+  overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) closeModals(); });
+});
+
+/* Search */
+let searchTimer = null;
+async function runSearch() {
+  const query = $("search").value.trim();
+  const panel = $("searchPanel");
+  if (!query) {
+    panel.classList.add("hidden");
+    clear(panel);
+    return;
+  }
+  try {
+    const result = await api("/api/search?q=" + encodeURIComponent(query));
+    clear(panel);
+    const total = result.events.length + result.todos.length;
+    if (total === 0) panel.append(el("div", "empty", "No matches for \u201c" + query + "\u201d."));
+    if (result.events.length) {
+      panel.append(el("h3", "", "Events (" + result.events.length + ")"));
+      for (const ev of result.events) {
+        const btn = el("button", "search-item");
+        btn.type = "button";
+        const when = ev.all_day ? ev.start.slice(0, 10) + " \u00b7 all day" : ev.start.slice(0, 10) + " " + timeOf(ev.start);
+        btn.append(el("div", "", ev.title), el("div", "meta", when + (ev.repeat && ev.repeat !== "none" ? " \u00b7 " + ev.repeat : "")));
+        btn.addEventListener("click", () => { panel.classList.add("hidden"); openEventModal(ev); });
+        panel.append(btn);
+      }
+    }
+    if (result.todos.length) {
+      panel.append(el("h3", "", "To-dos (" + result.todos.length + ")"));
+      for (const todo of result.todos) {
+        const btn = el("button", "search-item");
+        btn.type = "button";
+        const meta = (todo.done ? "Done" : "Open") + (todo.due ? " \u00b7 due " + todo.due : "");
+        btn.append(el("div", "", todo.title), el("div", "meta", meta));
+        btn.addEventListener("click", () => {
+          panel.classList.add("hidden");
+          $("search").value = "";
+          state.view = "todos";
+          state.todoFilter = "all";
+          render().then(() => {
+            const node = document.querySelector('.todo[data-id="' + todo.id + '"]');
+            if (node) node.scrollIntoView({ block: "center" });
+          });
+        });
+        panel.append(btn);
+      }
+    }
+    panel.classList.remove("hidden");
+  } catch (err) {
+    panel.classList.remove("hidden");
+    clear(panel);
+    panel.append(el("div", "error", err.message));
+  }
+}
+$("search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 180);
+});
+$("search").addEventListener("focus", () => { if ($("search").value.trim()) runSearch(); });
+
+/* Toolbar listeners */
+document.querySelectorAll(".tabs button").forEach((btn) => btn.addEventListener("click", () => setView(btn.dataset.view)));
+$("prevBtn").addEventListener("click", () => shiftPeriod(-1));
+$("nextBtn").addEventListener("click", () => shiftPeriod(1));
+$("todayBtn").addEventListener("click", () => { state.date = todayISO(); render(); });
+$("newEventBtn").addEventListener("click", () => openEventModal(null, state.date));
+
+/* Keyboard shortcuts */
+document.addEventListener("keydown", (e) => {
+  const modalOpen = !$("eventModal").classList.contains("hidden") || !$("todoModal").classList.contains("hidden");
+  if (e.key === "Escape") {
+    if (modalOpen) { closeModals(); return; }
+    if (!$("searchPanel").classList.contains("hidden")) { $("searchPanel").classList.add("hidden"); $("search").blur(); }
+    return;
+  }
+  if (modalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+  const target = e.target;
+  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+  switch (e.key) {
+    case "ArrowLeft": e.preventDefault(); shiftPeriod(-1); break;
+    case "ArrowRight": e.preventDefault(); shiftPeriod(1); break;
+    case "t": case "T": state.date = todayISO(); render(); break;
+    case "m": setView("month"); break;
+    case "w": setView("week"); break;
+    case "d": setView("day"); break;
+    case "o": setView("todos"); break;
+    case "n":
+      e.preventDefault();
+      if (state.view === "todos") {
+        const input = $("todoTitle");
+        if (input) input.focus();
+      } else openEventModal(null, state.date);
+      break;
+    case "/": e.preventDefault(); $("search").focus(); break;
+    default: break;
+  }
+});
+
+renderClock();
+render();
 </script>
 </body>
 </html>

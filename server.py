@@ -15,7 +15,7 @@ from calendar_store import CalendarError, CalendarStore
 from todo_store import TodoStore
 
 SERVER_NAME = "local-calendar"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 PROTOCOL_VERSION = "2025-03-26"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -23,24 +23,29 @@ BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATA = BASE_DIR / "data" / "events.json"
 DEFAULT_TODOS = BASE_DIR / "data" / "todos.json"
 
+EVENT_FIELDS = ("title", "start", "end", "notes", "all_day", "repeat")
+TODO_FIELDS = ("title", "notes", "due", "done")
+
 EVENT_TOOLS = [
     {
         "name": "create_event",
-        "description": "Create a calendar event. Times are local ISO values like 2026-12-21T14:00. If end is omitted, the event lasts one hour.",
+        "description": "Create a calendar event. Times are local ISO values like 2026-12-21T14:00. Set all_day=true for whole-day events (start and end are dates). If end is omitted, the event lasts one hour (one day when all_day). repeat can be none, daily or weekly.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Event title."},
-                "start": {"type": "string", "description": "Start as YYYY-MM-DDTHH:MM (or YYYY-MM-DD for a whole-day start)."},
-                "end": {"type": "string", "description": "Optional end as YYYY-MM-DDTHH:MM."},
+                "start": {"type": "string", "description": "Start as YYYY-MM-DDTHH:MM (or YYYY-MM-DD for all-day events)."},
+                "end": {"type": "string", "description": "Optional end as YYYY-MM-DDTHH:MM (or YYYY-MM-DD for all-day events)."},
                 "notes": {"type": "string", "description": "Optional notes."},
+                "all_day": {"type": "boolean", "description": "Whole-day event. Default: false."},
+                "repeat": {"type": "string", "enum": ["none", "daily", "weekly"], "description": "Repeat rule. Default: none."},
             },
             "required": ["title", "start"],
         },
     },
     {
         "name": "list_events",
-        "description": "List events for one day or for a time range. Give either date or both start and end.",
+        "description": "List events for one day or for a time range. Repeating events are expanded into occurrences. Give either date or both start and end.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -52,7 +57,7 @@ EVENT_TOOLS = [
     },
     {
         "name": "update_event",
-        "description": "Change an event. Only the given fields are changed.",
+        "description": "Change an event. Only the given fields are changed. Changing a repeating event changes the whole series.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -61,13 +66,15 @@ EVENT_TOOLS = [
                 "start": {"type": "string"},
                 "end": {"type": "string"},
                 "notes": {"type": "string"},
+                "all_day": {"type": "boolean"},
+                "repeat": {"type": "string", "enum": ["none", "daily", "weekly"]},
             },
             "required": ["id"],
         },
     },
     {
         "name": "delete_event",
-        "description": "Delete an event by id.",
+        "description": "Delete an event (the whole series when it repeats) by id.",
         "inputSchema": {
             "type": "object",
             "properties": {"id": {"type": "string", "description": "Event id."}},
@@ -76,13 +83,22 @@ EVENT_TOOLS = [
     },
     {
         "name": "upcoming_events",
-        "description": "Find the next events from now (or from a given time).",
+        "description": "Find the next events from now (or from a given time). Repeating events are expanded.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "from_time": {"type": "string", "description": "Optional start as YYYY-MM-DDTHH:MM. Defaults to now."},
                 "limit": {"type": "integer", "description": "Maximum number of events (1-100, default 10)."},
             },
+        },
+    },
+    {
+        "name": "search",
+        "description": "Search events and to-dos by title and notes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "Text to search for."}},
+            "required": ["query"],
         },
     },
 ]
@@ -150,15 +166,21 @@ TODO_TOOLS = [
 TOOLS = EVENT_TOOLS + TODO_TOOLS
 
 
+def pick_fields(data: dict, field_names: tuple[str, ...]) -> dict:
+    return {key: data[key] for key in field_names if key in data}
+
+
 def call_event_tool(store: CalendarStore, name: str, args: dict) -> object:
     if name == "create_event":
-        return store.create_event(args.get("title", ""), args.get("start", ""), args.get("end"), args.get("notes", ""))
+        return store.create_event(
+            args.get("title", ""), args.get("start", ""), args.get("end"), args.get("notes", ""),
+            bool(args.get("all_day", False)), args.get("repeat", "none"),
+        )
     if name == "list_events":
         return store.list_events(date=args.get("date"), start=args.get("start"), end=args.get("end"))
     if name == "update_event":
         event_id = args.get("id", "")
-        changes = {key: args[key] for key in ("title", "start", "end", "notes") if key in args}
-        return store.update_event(event_id, **changes)
+        return store.update_event(event_id, **pick_fields(args, EVENT_FIELDS))
     if name == "delete_event":
         return store.delete_event(args.get("id", ""))
     if name == "upcoming_events":
@@ -175,11 +197,16 @@ def call_todo_tool(store: TodoStore, name: str, args: dict) -> object:
         return store.complete_todo(args.get("id", ""), args.get("done", True))
     if name == "update_todo":
         todo_id = args.get("id", "")
-        changes = {key: args[key] for key in ("title", "notes", "due", "done") if key in args}
-        return store.update_todo(todo_id, **changes)
+        return store.update_todo(todo_id, **pick_fields(args, TODO_FIELDS))
     if name == "delete_todo":
         return store.delete_todo(args.get("id", ""))
     raise CalendarError(f"Unknown tool: {name}")
+
+
+def search_all(events: CalendarStore, todos: TodoStore, query: object) -> dict:
+    if not isinstance(query, str) or not query.strip():
+        return {"events": [], "todos": []}
+    return {"events": events.search_events(query), "todos": todos.search_todos(query)}
 
 
 def handle_rpc(events: CalendarStore, todos: TodoStore, request: dict) -> dict | None:
@@ -207,7 +234,9 @@ def handle_rpc(events: CalendarStore, todos: TodoStore, request: dict) -> dict |
         name = params.get("name", "")
         arguments = params.get("arguments") or {}
         try:
-            if name.endswith("_todo") or name == "list_todos":
+            if name == "search":
+                payload: object = search_all(events, todos, arguments.get("query", ""))
+            elif name.endswith("_todo") or name == "list_todos":
                 payload = call_todo_tool(todos, name, arguments)
             else:
                 payload = call_event_tool(events, name, arguments)
@@ -245,7 +274,7 @@ class CalendarHandler(BaseHTTPRequestHandler):
     store: CalendarStore
     todo_store: TodoStore
     ui_path = BASE_DIR / "ui.html"
-    server_version = "LocalCalendar/1.1"
+    server_version = "LocalCalendar/1.2"
 
     def log_message(self, format: str, *args: object) -> None:
         if os.environ.get("CALENDAR_LOG"):
@@ -290,6 +319,8 @@ class CalendarHandler(BaseHTTPRequestHandler):
                     self._json(HTTPStatus.OK, self.store.list_events(date=query.get("date"), start=query.get("start"), end=query.get("end")))
             elif url.path == "/api/todos":
                 self._json(HTTPStatus.OK, self.todo_store.list_todos(query.get("status", "all")))
+            elif url.path == "/api/search":
+                self._json(HTTPStatus.OK, search_all(self.store, self.todo_store, query.get("q", "")))
             elif url.path == "/health":
                 self._json(HTTPStatus.OK, {"status": "ok"})
             else:
@@ -316,7 +347,10 @@ class CalendarHandler(BaseHTTPRequestHandler):
                         self._json(HTTPStatus.OK, response)
             elif url.path == "/api/events":
                 data = self._body_json()
-                event = self.store.create_event(data.get("title", ""), data.get("start", ""), data.get("end"), data.get("notes", ""))
+                event = self.store.create_event(
+                    data.get("title", ""), data.get("start", ""), data.get("end"), data.get("notes", ""),
+                    bool(data.get("all_day", False)), data.get("repeat", "none"),
+                )
                 self._json(HTTPStatus.CREATED, event)
             elif url.path == "/api/todos":
                 data = self._body_json()
@@ -333,13 +367,11 @@ class CalendarHandler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/events/"):
                 event_id = url.path[len("/api/events/"):]
                 data = self._body_json()
-                changes = {key: data[key] for key in ("title", "start", "end", "notes") if key in data}
-                self._json(HTTPStatus.OK, self.store.update_event(event_id, **changes))
+                self._json(HTTPStatus.OK, self.store.update_event(event_id, **pick_fields(data, EVENT_FIELDS)))
             elif url.path.startswith("/api/todos/"):
                 todo_id = url.path[len("/api/todos/"):]
                 data = self._body_json()
-                changes = {key: data[key] for key in ("title", "notes", "due", "done") if key in data}
-                self._json(HTTPStatus.OK, self.todo_store.update_todo(todo_id, **changes))
+                self._json(HTTPStatus.OK, self.todo_store.update_todo(todo_id, **pick_fields(data, TODO_FIELDS)))
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
         except CalendarError as exc:

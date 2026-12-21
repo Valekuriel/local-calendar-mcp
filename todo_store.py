@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from calendar_store import CalendarError, clean_text, format_time
+from calendar_store import CalendarError, clean_bool, clean_text, format_time
 
 DATE_ONLY = "%Y-%m-%d"
 
@@ -29,12 +29,6 @@ def clean_due(value: object) -> str:
     except ValueError as exc:
         raise CalendarError(f"Invalid due date: {value!r}. Use YYYY-MM-DD.") from exc
     return text
-
-
-def clean_done(value: object) -> bool:
-    if not isinstance(value, bool):
-        raise CalendarError("Field 'done' must be true or false.")
-    return value
 
 
 class TodoStore:
@@ -117,6 +111,18 @@ class TodoStore:
             todos = [todo for todo in todos if todo.get("done")]
         return self._sorted(todos)
 
+    def search_todos(self, query: str) -> list[dict]:
+        needle = clean_text(query, "query").lower()
+        if not needle:
+            return []
+        with self._lock:
+            todos = self._load()
+        matches = [
+            todo for todo in todos
+            if needle in todo.get("title", "").lower() or needle in todo.get("notes", "").lower()
+        ]
+        return self._sorted(matches)
+
     def update_todo(self, todo_id: str, **changes: object) -> dict:
         if not todo_id:
             raise CalendarError("Field 'id' is required.")
@@ -130,14 +136,14 @@ class TodoStore:
             if "due" in changes:
                 todo["due"] = clean_due(changes["due"])
             if "done" in changes and changes["done"] is not None:
-                todo["done"] = clean_done(changes["done"])
+                todo["done"] = clean_bool(changes["done"], "done")
             self._save(todos)
         return todo
 
     def complete_todo(self, todo_id: str, done: bool = True) -> dict:
         if not todo_id:
             raise CalendarError("Field 'id' is required.")
-        return self.update_todo(todo_id, done=clean_done(done))
+        return self.update_todo(todo_id, done=clean_bool(done, "done"))
 
     def delete_todo(self, todo_id: str) -> dict:
         if not todo_id:

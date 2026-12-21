@@ -1,15 +1,15 @@
 # Local Calendar MCP Server
 
-A small local calendar and to-do list. It runs as an MCP server (stdio and HTTP on `127.0.0.1`) and serves a simple web page with a day view and a to-do view. It needs only Python 3.10+ with the standard library. No dependencies.
+A small local calendar and to-do list. It runs as an MCP server (stdio and HTTP on `127.0.0.1`) and serves a dark, compact web page with month, week, day and to-do views. It needs only Python 3.10+ with the standard library. No dependencies.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `server.py` | MCP server (stdio and HTTP) and web UI server |
-| `calendar_store.py` | JSON file storage for events |
+| `calendar_store.py` | JSON file storage for events, including all-day events and simple repeat rules |
 | `todo_store.py` | JSON file storage for to-dos |
-| `ui.html` | Web page with the day view and the to-do tab |
+| `ui.html` | Web page with month, week, day and to-do views |
 | `start.vbs` / `start.bat` | Start the HTTP server in the background (no console window) |
 | `tests/test_calendar.py` | Headless tests |
 | `data/events.json` | Your events (created on first start, ignored by git) |
@@ -47,10 +47,11 @@ Press `Win+R`, enter `shell:startup`, and put a shortcut to `start.vbs` in that 
 
 ## Add it in Freebuff Desktop
 
+Freebuff Desktop keeps server definitions in `~/.agents/mcp.json` (on Windows: `C:\Users\<name>\.agents\mcp.json`). Approvals and connection state live in `~/.freebuff/mcp.json` and are managed by the app.
+
 ### Stdio (recommended for MCP)
 
-1. Open **Settings**, choose **MCP**, then **Add server** (older builds: **Integrations -> Custom**).
-2. Paste this JSON. Replace `YOUR_USER` with your Windows user name, or use the full path to the project folder:
+The server is registered there as `local-calendar`:
 
 ```json
 {
@@ -63,14 +64,13 @@ Press `Win+R`, enter `shell:startup`, and put a shortcut to `start.vbs` in that 
 }
 ```
 
-3. Choose **Review**, then **Run it and show me its tools**, then allow the tools.
-4. The server shows as **Connected** after it starts.
+If the entry is missing, add it in the app: open **Integrations** in the left rail (older builds: **Settings -> MCP**), choose **Custom**, enter the name, command `python`, the absolute path to `server.py` as the argument, and save. Then open **Review**, choose **Run it and show me its tools**, and allow the tools. The server shows as **Connected** after it starts.
 
 Freebuff starts the server from your home folder, so the path in `args` must be absolute. If `python` is not found, use the full path to `python.exe`, for example `C:\\Users\\YOUR_USER\\AppData\\Local\\Programs\\Python\\Python312\\python.exe`.
 
 ### HTTP (optional)
 
-Start the server with `start.vbs`, then add this entry under **Settings -> MCP -> Add server**:
+Start the server with `start.vbs`, then add this entry under **Integrations -> Custom**:
 
 ```json
 {
@@ -88,13 +88,16 @@ Event times are local ISO values like `2026-12-21T14:00`. A date alone (`2026-12
 
 ### Events
 
+An event has the fields `id`, `title`, `start`, `end`, `all_day`, `repeat` (`none`, `daily` or `weekly`), `notes`, `created_at` and `updated_at`. All-day events use dates (`2026-12-21`) for `start` and `end`. Repeating events are stored once and expanded into occurrences when listed. Changing or deleting a repeating event changes the whole series.
+
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `create_event` | `title`, `start`, optional `end` (default start + 1 hour), optional `notes` | The new event with its `id` |
-| `list_events` | `date`, or both `start` and `end` | Matching events, sorted by start |
-| `update_event` | `id`, plus any of `title`, `start`, `end`, `notes` | The changed event |
+| `create_event` | `title`, `start`, optional `end` (default start + 1 hour, or one day when `all_day`), optional `notes`, optional `all_day`, optional `repeat` | The new event with its `id` |
+| `list_events` | `date`, or both `start` and `end` | Matching events and occurrences, sorted by start |
+| `update_event` | `id`, plus any of `title`, `start`, `end`, `notes`, `all_day`, `repeat` | The changed event |
 | `delete_event` | `id` | The deleted event |
-| `upcoming_events` | optional `from_time` (default now), optional `limit` (1-100, default 10) | Next events, sorted by start |
+| `upcoming_events` | optional `from_time` (default now), optional `limit` (1-100, default 10) | Next events and occurrences, sorted by start |
+| `search` | `query` | Matching events and to-dos (title and notes) |
 
 ### To-dos
 
@@ -110,14 +113,32 @@ A to-do has the fields `id`, `title`, `notes`, `due` (optional date `YYYY-MM-DD`
 
 Events are stored in `data/events.json` and to-dos in `data/todos.json`, each as a JSON list. Each save writes a temporary file first and then replaces the data file, so a crash cannot leave a half-written file.
 
-## Web UI and REST API
+## Web UI
 
-Open `http://127.0.0.1:8765/`.
+Open `http://127.0.0.1:8765/`. The page is dark gray and compact and works at phone width.
 
-- **Day** tab: one day at a time. Use the arrows to change the day, add events with the form, edit an event with **Edit** (title, times, notes), and delete events with the `x` button.
-- **To-dos** tab: open and done to-dos in separate lists. Tick the box to mark a to-do done or open again. Add a to-do with the form and delete one with the `x` button.
+- **Header**: title, today's date, and a search box for events and to-dos. Click a result to edit an event or jump to a to-do.
+- **Month**: week grid from Monday to Sunday. Today is marked. Events show as colored blocks; click a block to edit it, click a day to open the day view. Up to four blocks show per day, then "+N more".
+- **Week**: seven day columns with hour rows and an all-day row. Events show as colored blocks; click a block to edit it.
+- **Day**: one day with hour rows, all-day row and colored event blocks.
+- **To-dos**: filter by All, Open or Done. Open and done to-dos are in separate lists. Tick a box to mark a to-do done or open again. Overdue open to-dos show a red "Overdue" label. Add with the form; edit or delete with the buttons on each row.
 
-The page uses these endpoints on `127.0.0.1`:
+The event dialog edits title, all-day flag, repeat (none, daily, weekly), date, start, end and notes. An end time earlier than or equal to the start time ends on the next day. The to-do dialog edits title, due date, notes and done.
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `Left` / `Right` | Previous or next period (day, week or month) |
+| `t` | Jump to today |
+| `m` / `w` / `d` / `o` | Open Month, Week, Day or To-dos |
+| `n` | New event (focus the to-do form in To-dos) |
+| `/` | Focus the search box |
+| `Esc` | Close a dialog or the search results |
+
+## REST API
+
+All endpoints are on `127.0.0.1`.
 
 | Method and path | Purpose |
 | --- | --- |
@@ -131,6 +152,7 @@ The page uses these endpoints on `127.0.0.1`:
 | `POST /api/todos` | Create a to-do |
 | `PATCH /api/todos/<id>` | Change a to-do, for example `{"done": true}` |
 | `DELETE /api/todos/<id>` | Delete a to-do |
+| `GET /api/search?q=...` | Search events and to-dos; returns `{"events": [...], "todos": [...]}` |
 | `GET /health` | Health check |
 
 ## Tests
@@ -139,4 +161,4 @@ The page uses these endpoints on `127.0.0.1`:
 python -m unittest discover -s tests -v
 ```
 
-The tests are headless. They cover both stores, the stdio MCP handshake and tool calls for events and to-dos, the HTTP MCP endpoint, the REST API, and the web page.
+The tests are headless. They cover both stores, all-day events, daily and weekly repeat, search, the stdio MCP handshake and tool calls, the HTTP MCP endpoint, the REST API, and the web page.
