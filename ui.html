@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Calendar</title>
+  <style>
+    :root { color-scheme: light dark; --line: #8884; --accent: #2f6fde; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.45 system-ui, sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; }
+    h1 { font-size: 1.4rem; margin: 0 0 14px; }
+    .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .bar .day { flex: 1; text-align: center; font-weight: 600; }
+    button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 18px; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; min-width: 0; }
+    input, textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; width: 100%; }
+    ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+    .time { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+    .body { flex: 1; min-width: 0; }
+    .title { font-weight: 600; overflow-wrap: anywhere; }
+    .notes { opacity: .75; font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .empty { opacity: .7; padding: 18px 0; }
+    .del { padding: 2px 8px; }
+    .error { color: #d33; min-height: 1.2em; margin: 0 0 10px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Local Calendar</h1>
+  <div class="bar">
+    <button id="prev" aria-label="Previous day">&#8592;</button>
+    <div class="day" id="dayLabel"></div>
+    <button id="next" aria-label="Next day">&#8594;</button>
+    <button id="today">Today</button>
+  </div>
+  <form id="addForm">
+    <input id="title" placeholder="Title" required maxlength="200">
+    <div class="row">
+      <input id="start" type="time" required>
+      <input id="end" type="time" required>
+    </div>
+    <textarea id="notes" rows="2" placeholder="Notes (optional)"></textarea>
+    <button class="primary" type="submit">Add event</button>
+  </form>
+  <p class="error" id="error" role="alert"></p>
+  <ul id="list"></ul>
+</main>
+<script>
+const state = { day: todayString() };
+const $ = (id) => document.getElementById(id);
+
+function todayString() {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+}
+
+function shiftDay(iso, delta) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const date = new Date(y, m - 1, d + delta);
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function showError(message) {
+  $("error").textContent = message || "";
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || ("Request failed: " + response.status));
+  return data;
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+async function loadDay() {
+  const [y, m, d] = state.day.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  $("dayLabel").textContent = date.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  $("list").replaceChildren();
+  try {
+    const events = await api("/api/events?date=" + encodeURIComponent(state.day));
+    showError("");
+    if (events.length === 0) {
+      const empty = el("div", "empty", "No events on this day.");
+      $("list").append(empty);
+      return;
+    }
+    for (const event of events) {
+      const item = el("li");
+      const time = el("div", "time", event.start.slice(11) + " - " + event.end.slice(11));
+      const body = el("div", "body");
+      body.append(el("div", "title", event.title));
+      if (event.notes) body.append(el("div", "notes", event.notes));
+      const del = el("button", "del", "\u00d7");
+      del.title = "Delete event";
+      del.setAttribute("aria-label", "Delete " + event.title);
+      del.addEventListener("click", () => removeEvent(event.id));
+      item.append(time, body, del);
+      $("list").append(item);
+    }
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function removeEvent(id) {
+  if (!confirm("Delete this event?")) return;
+  try {
+    await api("/api/events/" + encodeURIComponent(id), { method: "DELETE" });
+    await loadDay();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+$("addForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: $("title").value,
+        start: state.day + "T" + $("start").value,
+        end: state.day + "T" + $("end").value,
+        notes: $("notes").value,
+      }),
+    });
+    $("addForm").reset();
+    await loadDay();
+  } catch (err) {
+    showError(err.message);
+  }
+});
+
+$("prev").addEventListener("click", () => { state.day = shiftDay(state.day, -1); loadDay(); });
+$("next").addEventListener("click", () => { state.day = shiftDay(state.day, 1); loadDay(); });
+$("today").addEventListener("click", () => { state.day = todayString(); loadDay(); });
+
+loadDay();
+</script>
+</body>
+</html>
