@@ -1,0 +1,170 @@
+[
+  {
+    "id": "crafthost-mrpack",
+    "title": "Crafthost: Unpack .mrpack server part automatically",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-twopc",
+    "title": "Crafthost: Real run across two machines incl. network and firewall",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-hostcheck",
+    "title": "Crafthost: Check real services, firewall and file permissions on target host",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-bind",
+    "title": "Crafthost: Node start with --bind on other machines",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-android",
+    "title": "Crafthost: Native Android port",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-nodes",
+    "title": "Crafthost: Finish nodes concept",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-step10",
+    "title": "Crafthost: Test step 10 for real",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-webpanel",
+    "title": "Crafthost: Bring web panel to the same feature set as desktop",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-defender",
+    "title": "Crafthost: Check Defender exception, emulator starter, panel on phone, resource pack in game",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-admin",
+    "title": "Crafthost: Fix website admin password, deploy audit findings 8/10/11",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "crafthost-discord",
+    "title": "Crafthost Discord: Finish TEAM, VOICE, permissions, #rules text and Carl-bot",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "ember-intl",
+    "title": "Ember: Add Intl",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "ember-hydration",
+    "title": "Ember: Fix errors after hydration start",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "ember-offline",
+    "title": "Ember: Offline test for hydration and body paint",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "ember-fixtures",
+    "title": "Ember: Replace live tests with fixtures",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "ember-budget",
+    "title": "Ember: Check 3-second budget and clean up",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "valeos-vbox",
+    "title": "ValeOS: Test installer in VirtualBox",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "vtube-vrm",
+    "title": "VTube: Import VRM, jaw and tongue animation, physics and MToon",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "m8c-blender",
+    "title": "Finish M8C in Blender",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "city-districts-video",
+    "title": "Upload City Districts video",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  },
+  {
+    "id": "anime-episode1",
+    "title": "Start anime episode 1",
+    "notes": "",
+    "due": "",
+    "done": false,
+    "created": "2026-12-21T14:40"
+  }
+]

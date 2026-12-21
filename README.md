@@ -1,6 +1,6 @@
 # Local Calendar MCP Server
 
-A small local calendar. It runs as an MCP server (stdio and HTTP on `127.0.0.1`) and serves a simple day-view web page. It needs only Python 3.10+ with the standard library. No dependencies.
+A small local calendar and to-do list. It runs as an MCP server (stdio and HTTP on `127.0.0.1`) and serves a simple web page with a day view and a to-do view. It needs only Python 3.10+ with the standard library. No dependencies.
 
 ## Files
 
@@ -8,16 +8,18 @@ A small local calendar. It runs as an MCP server (stdio and HTTP on `127.0.0.1`)
 | --- | --- |
 | `server.py` | MCP server (stdio and HTTP) and web UI server |
 | `calendar_store.py` | JSON file storage for events |
-| `ui.html` | Simple day-view calendar page |
+| `todo_store.py` | JSON file storage for to-dos |
+| `ui.html` | Web page with the day view and the to-do tab |
 | `start.vbs` / `start.bat` | Start the HTTP server in the background (no console window) |
 | `tests/test_calendar.py` | Headless tests |
 | `data/events.json` | Your events (created on first start, ignored by git) |
+| `data/todos.json` | Your to-dos (tracked in git) |
 
 ## Start the server
 
 ### Option A: Double-click
 
-Double-click `start.vbs`. The HTTP server starts hidden on `http://127.0.0.1:8765/`. The calendar page is at `http://127.0.0.1:8765/` and the MCP endpoint is at `http://127.0.0.1:8765/mcp`.
+Double-click `start.vbs`. The HTTP server starts hidden on `http://127.0.0.1:8765/`. The web page is at `http://127.0.0.1:8765/` and the MCP endpoint is at `http://127.0.0.1:8765/mcp`.
 
 `start.bat` does the same from a command line.
 
@@ -34,10 +36,10 @@ Other options:
 ```bat
 python server.py                  :: stdio MCP server (used by Freebuff)
 python server.py --http --port 8765
-python server.py --data C:\path\to\events.json
+python server.py --data C:\path\to\events.json --todos C:\path\to\todos.json
 ```
 
-Environment variables: `CALENDAR_PORT` (default `8765`), `CALENDAR_DATA` (default `data/events.json` in this folder), `CALENDAR_LOG=1` (print HTTP access logs).
+Environment variables: `CALENDAR_PORT` (default `8765`), `CALENDAR_DATA` (default `data/events.json` in this folder), `CALENDAR_TODOS` (default `todos.json` next to the events file), `CALENDAR_LOG=1` (print HTTP access logs).
 
 ### Run it at login (optional)
 
@@ -82,7 +84,9 @@ Start the server with `start.vbs`, then add this entry under **Settings -> MCP -
 
 ## MCP tools
 
-Times are local ISO values like `2026-12-21T14:00`. A date alone (`2026-12-21`) means the whole day.
+Event times are local ISO values like `2026-12-21T14:00`. A date alone (`2026-12-21`) means the whole day.
+
+### Events
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
@@ -92,11 +96,26 @@ Times are local ISO values like `2026-12-21T14:00`. A date alone (`2026-12-21`) 
 | `delete_event` | `id` | The deleted event |
 | `upcoming_events` | optional `from_time` (default now), optional `limit` (1-100, default 10) | Next events, sorted by start |
 
-Events are stored in `data/events.json` as a JSON list. Each save writes a temporary file first and then replaces the data file, so a crash cannot leave a half-written file.
+### To-dos
+
+A to-do has the fields `id`, `title`, `notes`, `due` (optional date `YYYY-MM-DD`), `done` and `created`.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `create_todo` | `title`, optional `notes`, optional `due` | The new to-do with its `id` |
+| `list_todos` | optional `status`: `all`, `open`, `done` (default `all`) | Matching to-dos, sorted by due date |
+| `complete_todo` | `id`, optional `done` (default `true`) | The to-do, marked done or open again |
+| `update_todo` | `id`, plus any of `title`, `notes`, `due`, `done` | The changed to-do |
+| `delete_todo` | `id` | The deleted to-do |
+
+Events are stored in `data/events.json` and to-dos in `data/todos.json`, each as a JSON list. Each save writes a temporary file first and then replaces the data file, so a crash cannot leave a half-written file.
 
 ## Web UI and REST API
 
-Open `http://127.0.0.1:8765/` to see one day at a time. Use the arrows to change the day, add events with the form, and delete events with the `x` button.
+Open `http://127.0.0.1:8765/`.
+
+- **Day** tab: one day at a time. Use the arrows to change the day, add events with the form, edit an event with **Edit** (title, times, notes), and delete events with the `x` button.
+- **To-dos** tab: open and done to-dos in separate lists. Tick the box to mark a to-do done or open again. Add a to-do with the form and delete one with the `x` button.
 
 The page uses these endpoints on `127.0.0.1`:
 
@@ -108,6 +127,10 @@ The page uses these endpoints on `127.0.0.1`:
 | `POST /api/events` | Create an event (JSON body like the MCP tool arguments) |
 | `PATCH /api/events/<id>` | Change an event |
 | `DELETE /api/events/<id>` | Delete an event |
+| `GET /api/todos?status=all\|open\|done` | List to-dos |
+| `POST /api/todos` | Create a to-do |
+| `PATCH /api/todos/<id>` | Change a to-do, for example `{"done": true}` |
+| `DELETE /api/todos/<id>` | Delete a to-do |
 | `GET /health` | Health check |
 
 ## Tests
@@ -116,4 +139,4 @@ The page uses these endpoints on `127.0.0.1`:
 python -m unittest discover -s tests -v
 ```
 
-The tests are headless. They cover the store, the stdio MCP handshake and tool calls, the HTTP MCP endpoint, the REST API, and the web page.
+The tests are headless. They cover both stores, the stdio MCP handshake and tool calls for events and to-dos, the HTTP MCP endpoint, the REST API, and the web page.

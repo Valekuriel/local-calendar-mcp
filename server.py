@@ -1,4 +1,4 @@
-"""Local calendar MCP server with stdio and HTTP transport (127.0.0.1 only)."""
+"""Local calendar and to-do MCP server with stdio and HTTP transport (127.0.0.1 only)."""
 
 from __future__ import annotations
 
@@ -12,16 +12,18 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from calendar_store import CalendarError, CalendarStore
+from todo_store import TodoStore
 
 SERVER_NAME = "local-calendar"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 PROTOCOL_VERSION = "2025-03-26"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATA = BASE_DIR / "data" / "events.json"
+DEFAULT_TODOS = BASE_DIR / "data" / "todos.json"
 
-TOOLS = [
+EVENT_TOOLS = [
     {
         "name": "create_event",
         "description": "Create a calendar event. Times are local ISO values like 2026-12-21T14:00. If end is omitted, the event lasts one hour.",
@@ -85,9 +87,70 @@ TOOLS = [
     },
 ]
 
+TODO_TOOLS = [
+    {
+        "name": "create_todo",
+        "description": "Create a to-do. The due date is optional.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "To-do title."},
+                "notes": {"type": "string", "description": "Optional notes."},
+                "due": {"type": "string", "description": "Optional due date as YYYY-MM-DD."},
+            },
+            "required": ["title"],
+        },
+    },
+    {
+        "name": "list_todos",
+        "description": "List to-dos. Filter by status: all, open or done.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"status": {"type": "string", "enum": ["all", "open", "done"], "description": "Default: all."}},
+        },
+    },
+    {
+        "name": "complete_todo",
+        "description": "Mark a to-do as done, or open again with done=false.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "To-do id."},
+                "done": {"type": "boolean", "description": "Default: true."},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "update_todo",
+        "description": "Change a to-do. Only the given fields are changed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "To-do id."},
+                "title": {"type": "string"},
+                "notes": {"type": "string"},
+                "due": {"type": "string", "description": "Due date as YYYY-MM-DD. An empty string clears it."},
+                "done": {"type": "boolean"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "delete_todo",
+        "description": "Delete a to-do by id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string", "description": "To-do id."}},
+            "required": ["id"],
+        },
+    },
+]
 
-def call_tool(store: CalendarStore, name: str, arguments: dict) -> object:
-    args = arguments or {}
+TOOLS = EVENT_TOOLS + TODO_TOOLS
+
+
+def call_event_tool(store: CalendarStore, name: str, args: dict) -> object:
     if name == "create_event":
         return store.create_event(args.get("title", ""), args.get("start", ""), args.get("end"), args.get("notes", ""))
     if name == "list_events":
@@ -103,7 +166,23 @@ def call_tool(store: CalendarStore, name: str, arguments: dict) -> object:
     raise CalendarError(f"Unknown tool: {name}")
 
 
-def handle_rpc(store: CalendarStore, request: dict) -> dict | None:
+def call_todo_tool(store: TodoStore, name: str, args: dict) -> object:
+    if name == "create_todo":
+        return store.create_todo(args.get("title", ""), args.get("notes", ""), args.get("due", ""))
+    if name == "list_todos":
+        return store.list_todos(args.get("status", "all"))
+    if name == "complete_todo":
+        return store.complete_todo(args.get("id", ""), args.get("done", True))
+    if name == "update_todo":
+        todo_id = args.get("id", "")
+        changes = {key: args[key] for key in ("title", "notes", "due", "done") if key in args}
+        return store.update_todo(todo_id, **changes)
+    if name == "delete_todo":
+        return store.delete_todo(args.get("id", ""))
+    raise CalendarError(f"Unknown tool: {name}")
+
+
+def handle_rpc(events: CalendarStore, todos: TodoStore, request: dict) -> dict | None:
     """Handle one JSON-RPC message. Returns None for notifications."""
     request_id = request.get("id")
     method = request.get("method")
@@ -128,7 +207,10 @@ def handle_rpc(store: CalendarStore, request: dict) -> dict | None:
         name = params.get("name", "")
         arguments = params.get("arguments") or {}
         try:
-            payload = call_tool(store, name, arguments)
+            if name.endswith("_todo") or name == "list_todos":
+                payload = call_todo_tool(todos, name, arguments)
+            else:
+                payload = call_event_tool(events, name, arguments)
         except CalendarError as exc:
             return _result(request_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
         return _result(request_id, {"content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]})
@@ -143,7 +225,7 @@ def _error(request_id: object, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def run_stdio(store: CalendarStore) -> None:
+def run_stdio(events: CalendarStore, todos: TodoStore) -> None:
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -153,7 +235,7 @@ def run_stdio(store: CalendarStore) -> None:
         except json.JSONDecodeError:
             response = _error(None, -32700, "Parse error.")
         else:
-            response = handle_rpc(store, request) if isinstance(request, dict) else _error(None, -32600, "Invalid request.")
+            response = handle_rpc(events, todos, request) if isinstance(request, dict) else _error(None, -32600, "Invalid request.")
         if response is not None:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()
@@ -161,8 +243,9 @@ def run_stdio(store: CalendarStore) -> None:
 
 class CalendarHandler(BaseHTTPRequestHandler):
     store: CalendarStore
+    todo_store: TodoStore
     ui_path = BASE_DIR / "ui.html"
-    server_version = "LocalCalendar/1.0"
+    server_version = "LocalCalendar/1.1"
 
     def log_message(self, format: str, *args: object) -> None:
         if os.environ.get("CALENDAR_LOG"):
@@ -190,6 +273,10 @@ class CalendarHandler(BaseHTTPRequestHandler):
             raise CalendarError("Request body must be a JSON object.")
         return data
 
+    def _error(self, exc: CalendarError) -> None:
+        status = HTTPStatus.NOT_FOUND if "not found" in str(exc).lower() else HTTPStatus.BAD_REQUEST
+        self._json(status, {"error": str(exc)})
+
     def do_GET(self) -> None:
         url = urlparse(self.path)
         query = {key: values[-1] for key, values in parse_qs(url.query).items()}
@@ -201,12 +288,14 @@ class CalendarHandler(BaseHTTPRequestHandler):
                     self._json(HTTPStatus.OK, self.store.upcoming_events(query.get("from"), query.get("upcoming", 10)))
                 else:
                     self._json(HTTPStatus.OK, self.store.list_events(date=query.get("date"), start=query.get("start"), end=query.get("end")))
+            elif url.path == "/api/todos":
+                self._json(HTTPStatus.OK, self.todo_store.list_todos(query.get("status", "all")))
             elif url.path == "/health":
                 self._json(HTTPStatus.OK, {"status": "ok"})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
         except CalendarError as exc:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            self._error(exc)
 
     def do_POST(self) -> None:
         url = urlparse(self.path)
@@ -214,13 +303,13 @@ class CalendarHandler(BaseHTTPRequestHandler):
             if url.path == "/mcp":
                 request = self._body_json()
                 if isinstance(request, list):
-                    responses = [r for r in (handle_rpc(self.store, item) for item in request if isinstance(item, dict)) if r is not None]
+                    responses = [r for r in (handle_rpc(self.store, self.todo_store, item) for item in request if isinstance(item, dict)) if r is not None]
                     if responses:
                         self._json(HTTPStatus.OK, responses)
                     else:
                         self._send(HTTPStatus.ACCEPTED, b"", "text/plain")
                 else:
-                    response = handle_rpc(self.store, request)
+                    response = handle_rpc(self.store, self.todo_store, request)
                     if response is None:
                         self._send(HTTPStatus.ACCEPTED, b"", "text/plain")
                     else:
@@ -229,10 +318,14 @@ class CalendarHandler(BaseHTTPRequestHandler):
                 data = self._body_json()
                 event = self.store.create_event(data.get("title", ""), data.get("start", ""), data.get("end"), data.get("notes", ""))
                 self._json(HTTPStatus.CREATED, event)
+            elif url.path == "/api/todos":
+                data = self._body_json()
+                todo = self.todo_store.create_todo(data.get("title", ""), data.get("notes", ""), data.get("due", ""))
+                self._json(HTTPStatus.CREATED, todo)
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
         except CalendarError as exc:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            self._error(exc)
 
     def do_PATCH(self) -> None:
         url = urlparse(self.path)
@@ -242,34 +335,38 @@ class CalendarHandler(BaseHTTPRequestHandler):
                 data = self._body_json()
                 changes = {key: data[key] for key in ("title", "start", "end", "notes") if key in data}
                 self._json(HTTPStatus.OK, self.store.update_event(event_id, **changes))
+            elif url.path.startswith("/api/todos/"):
+                todo_id = url.path[len("/api/todos/"):]
+                data = self._body_json()
+                changes = {key: data[key] for key in ("title", "notes", "due", "done") if key in data}
+                self._json(HTTPStatus.OK, self.todo_store.update_todo(todo_id, **changes))
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
         except CalendarError as exc:
-            status = HTTPStatus.NOT_FOUND if "not found" in str(exc).lower() else HTTPStatus.BAD_REQUEST
-            self._json(status, {"error": str(exc)})
+            self._error(exc)
 
     def do_DELETE(self) -> None:
         url = urlparse(self.path)
         try:
             if url.path.startswith("/api/events/"):
-                event_id = url.path[len("/api/events/"):]
-                self._json(HTTPStatus.OK, self.store.delete_event(event_id))
+                self._json(HTTPStatus.OK, self.store.delete_event(url.path[len("/api/events/"):]))
+            elif url.path.startswith("/api/todos/"):
+                self._json(HTTPStatus.OK, self.todo_store.delete_todo(url.path[len("/api/todos/"):]))
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
         except CalendarError as exc:
-            status = HTTPStatus.NOT_FOUND if "not found" in str(exc).lower() else HTTPStatus.BAD_REQUEST
-            self._json(status, {"error": str(exc)})
+            self._error(exc)
 
 
-def make_http_server(store: CalendarStore, port: int) -> ThreadingHTTPServer:
-    handler = type("BoundCalendarHandler", (CalendarHandler,), {"store": store})
+def make_http_server(events: CalendarStore, todos: TodoStore, port: int) -> ThreadingHTTPServer:
+    handler = type("BoundCalendarHandler", (CalendarHandler,), {"store": events, "todo_store": todos})
     server = ThreadingHTTPServer((DEFAULT_HOST, port), handler)
     server.daemon_threads = True
     return server
 
 
-def run_http(store: CalendarStore, port: int) -> None:
-    server = make_http_server(store, port)
+def run_http(events: CalendarStore, todos: TodoStore, port: int) -> None:
+    server = make_http_server(events, todos, port)
     print(f"Local calendar: http://{DEFAULT_HOST}:{port}/  (MCP: http://{DEFAULT_HOST}:{port}/mcp)", flush=True)
     try:
         server.serve_forever()
@@ -280,22 +377,25 @@ def run_http(store: CalendarStore, port: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Local calendar MCP server.")
+    parser = argparse.ArgumentParser(description="Local calendar and to-do MCP server.")
     parser.add_argument("--transport", choices=["stdio", "http"], default="stdio", help="Transport to use (default: stdio).")
     parser.add_argument("--http", action="store_true", help="Shortcut for --transport http (also serves the web UI).")
     parser.add_argument("--port", type=int, default=int(os.environ.get("CALENDAR_PORT", DEFAULT_PORT)))
-    parser.add_argument("--data", default=os.environ.get("CALENDAR_DATA", str(DEFAULT_DATA)), help="Path to the JSON data file.")
+    parser.add_argument("--data", default=os.environ.get("CALENDAR_DATA", str(DEFAULT_DATA)), help="Path to the events JSON file.")
+    parser.add_argument("--todos", default=os.environ.get("CALENDAR_TODOS", ""), help="Path to the to-dos JSON file. Default: todos.json next to the events file.")
     args = parser.parse_args(argv)
-    store = CalendarStore(args.data)
+    events = CalendarStore(args.data)
+    todos_path = args.todos or Path(args.data).resolve().parent / DEFAULT_TODOS.name
+    todos = TodoStore(todos_path)
     if args.http or args.transport == "http":
         try:
-            run_http(store, args.port)
+            run_http(events, todos, args.port)
         except OSError as exc:
             # A second copy exits quietly so double-click starts stay harmless.
             print(f"Cannot start HTTP server on {DEFAULT_HOST}:{args.port}: {exc}", file=sys.stderr)
             return 1
     else:
-        run_stdio(store)
+        run_stdio(events, todos)
     return 0
 
 

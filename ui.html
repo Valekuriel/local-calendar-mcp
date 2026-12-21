@@ -9,7 +9,11 @@
     * { box-sizing: border-box; }
     body { margin: 0; font: 15px/1.45 system-ui, sans-serif; }
     main { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; }
-    h1 { font-size: 1.4rem; margin: 0 0 14px; }
+    h1 { font-size: 1.4rem; margin: 0 0 12px; }
+    h2 { font-size: 1rem; margin: 18px 0 8px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .hidden { display: none; }
     .bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
     .bar .day { flex: 1; text-align: center; font-weight: 600; }
     button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
@@ -17,14 +21,17 @@
     form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 18px; }
     .row { display: flex; gap: 8px; }
     .row > * { flex: 1; min-width: 0; }
+    .actions { display: flex; gap: 8px; align-items: center; }
     input, textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; width: 100%; }
+    input[type="checkbox"] { width: 18px; height: 18px; flex: none; cursor: pointer; }
     ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
     li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
     .time { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
     .body { flex: 1; min-width: 0; }
     .title { font-weight: 600; overflow-wrap: anywhere; }
-    .notes { opacity: .75; font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .empty { opacity: .7; padding: 18px 0; }
+    .done .title { text-decoration: line-through; opacity: .65; }
+    .meta, .notes { opacity: .75; font-size: .9em; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .empty { opacity: .7; padding: 8px 0; }
     .del { padding: 2px 8px; }
     .error { color: #d33; min-height: 1.2em; margin: 0 0 10px; }
   </style>
@@ -32,26 +39,54 @@
 <body>
 <main>
   <h1>Local Calendar</h1>
-  <div class="bar">
-    <button id="prev" aria-label="Previous day">&#8592;</button>
-    <div class="day" id="dayLabel"></div>
-    <button id="next" aria-label="Next day">&#8594;</button>
-    <button id="today">Today</button>
-  </div>
-  <form id="addForm">
-    <input id="title" placeholder="Title" required maxlength="200">
-    <div class="row">
-      <input id="start" type="time" required>
-      <input id="end" type="time" required>
+  <nav class="tabs">
+    <button id="tabDay" class="active" data-tab="day">Day</button>
+    <button id="tabTodos" data-tab="todos">To-dos</button>
+  </nav>
+
+  <section id="dayView">
+    <div class="bar">
+      <button id="prev" aria-label="Previous day">&#8592;</button>
+      <div class="day" id="dayLabel"></div>
+      <button id="next" aria-label="Next day">&#8594;</button>
+      <button id="today">Today</button>
     </div>
-    <textarea id="notes" rows="2" placeholder="Notes (optional)"></textarea>
-    <button class="primary" type="submit">Add event</button>
-  </form>
-  <p class="error" id="error" role="alert"></p>
-  <ul id="list"></ul>
+    <form id="eventForm">
+      <input id="eventTitle" placeholder="Title" required maxlength="200">
+      <div class="row">
+        <input id="eventStart" type="time" required>
+        <input id="eventEnd" type="time" required>
+      </div>
+      <textarea id="eventNotes" rows="2" placeholder="Notes (optional)"></textarea>
+      <div class="actions">
+        <button class="primary" id="eventSubmit" type="submit">Add event</button>
+        <button id="eventCancel" type="button" class="hidden">Cancel</button>
+      </div>
+    </form>
+    <p class="error" id="eventError" role="alert"></p>
+    <ul id="eventList"></ul>
+  </section>
+
+  <section id="todosView" class="hidden">
+    <form id="todoForm">
+      <input id="todoTitle" placeholder="To-do title" required maxlength="200">
+      <div class="row">
+        <input id="todoDue" type="date" aria-label="Due date (optional)">
+      </div>
+      <textarea id="todoNotes" rows="2" placeholder="Notes (optional)"></textarea>
+      <div class="actions">
+        <button class="primary" type="submit">Add to-do</button>
+      </div>
+    </form>
+    <p class="error" id="todoError" role="alert"></p>
+    <h2 id="openHeading">Open</h2>
+    <ul id="openList"></ul>
+    <h2 id="doneHeading">Done</h2>
+    <ul id="doneList"></ul>
+  </section>
 </main>
 <script>
-const state = { day: todayString() };
+const state = { day: todayString(), editingEventId: null };
 const $ = (id) => document.getElementById(id);
 
 function todayString() {
@@ -65,8 +100,11 @@ function shiftDay(iso, delta) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }
 
-function showError(message) {
-  $("error").textContent = message || "";
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 
 async function api(path, options) {
@@ -76,24 +114,55 @@ async function api(path, options) {
   return data;
 }
 
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
+function showError(id, message) {
+  $(id).textContent = message || "";
+}
+
+/* Tabs */
+document.querySelectorAll(".tabs button").forEach((button) => {
+  button.addEventListener("click", () => {
+    const tab = button.dataset.tab;
+    document.querySelectorAll(".tabs button").forEach((other) => other.classList.toggle("active", other === button));
+    $("dayView").classList.toggle("hidden", tab !== "day");
+    $("todosView").classList.toggle("hidden", tab !== "todos");
+    if (tab === "day") loadDay(); else loadTodos();
+  });
+});
+
+/* Events */
+function resetEventForm() {
+  state.editingEventId = null;
+  $("eventForm").reset();
+  $("eventSubmit").textContent = "Add event";
+  $("eventCancel").classList.add("hidden");
+}
+
+function startEventEdit(event) {
+  state.editingEventId = event.id;
+  $("eventTitle").value = event.title;
+  $("eventStart").value = event.start.slice(11);
+  $("eventEnd").value = event.end.slice(11);
+  $("eventNotes").value = event.notes || "";
+  $("eventSubmit").textContent = "Save changes";
+  $("eventCancel").classList.remove("hidden");
+  $("eventTitle").focus();
 }
 
 async function loadDay() {
   const [y, m, d] = state.day.split("-").map(Number);
   const date = new Date(y, m - 1, d);
   $("dayLabel").textContent = date.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-  $("list").replaceChildren();
+  const list = $("eventList");
+  list.replaceChildren();
   try {
     const events = await api("/api/events?date=" + encodeURIComponent(state.day));
-    showError("");
+    showError("eventError", "");
+    if (state.editingEventId && !events.some((event) => event.id === state.editingEventId)) resetEventForm();
     if (events.length === 0) {
       const empty = el("div", "empty", "No events on this day.");
-      $("list").append(empty);
+      const item = el("li");
+      item.append(empty);
+      list.append(item);
       return;
     }
     for (const event of events) {
@@ -102,15 +171,18 @@ async function loadDay() {
       const body = el("div", "body");
       body.append(el("div", "title", event.title));
       if (event.notes) body.append(el("div", "notes", event.notes));
+      const edit = el("button", "edit", "Edit");
+      edit.setAttribute("aria-label", "Edit " + event.title);
+      edit.addEventListener("click", () => startEventEdit(event));
       const del = el("button", "del", "\u00d7");
       del.title = "Delete event";
       del.setAttribute("aria-label", "Delete " + event.title);
       del.addEventListener("click", () => removeEvent(event.id));
-      item.append(time, body, del);
-      $("list").append(item);
+      item.append(time, body, edit, del);
+      list.append(item);
     }
   } catch (err) {
-    showError(err.message);
+    showError("eventError", err.message);
   }
 }
 
@@ -118,35 +190,138 @@ async function removeEvent(id) {
   if (!confirm("Delete this event?")) return;
   try {
     await api("/api/events/" + encodeURIComponent(id), { method: "DELETE" });
+    if (state.editingEventId === id) resetEventForm();
     await loadDay();
   } catch (err) {
-    showError(err.message);
+    showError("eventError", err.message);
   }
 }
 
-$("addForm").addEventListener("submit", async (event) => {
+$("eventForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const editingId = state.editingEventId;
+  const payload = {
+    title: $("eventTitle").value,
+    start: state.day + "T" + $("eventStart").value,
+    end: state.day + "T" + $("eventEnd").value,
+    notes: $("eventNotes").value,
+  };
   try {
-    await api("/api/events", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: $("title").value,
-        start: state.day + "T" + $("start").value,
-        end: state.day + "T" + $("end").value,
-        notes: $("notes").value,
-      }),
-    });
-    $("addForm").reset();
+    if (editingId) {
+      await api("/api/events/" + encodeURIComponent(editingId), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } else {
+      await api("/api/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    }
+    resetEventForm();
     await loadDay();
   } catch (err) {
-    showError(err.message);
+    showError("eventError", err.message);
   }
 });
 
-$("prev").addEventListener("click", () => { state.day = shiftDay(state.day, -1); loadDay(); });
-$("next").addEventListener("click", () => { state.day = shiftDay(state.day, 1); loadDay(); });
-$("today").addEventListener("click", () => { state.day = todayString(); loadDay(); });
+$("eventCancel").addEventListener("click", () => {
+  resetEventForm();
+  showError("eventError", "");
+});
+
+$("prev").addEventListener("click", () => { state.day = shiftDay(state.day, -1); resetEventForm(); loadDay(); });
+$("next").addEventListener("click", () => { state.day = shiftDay(state.day, 1); resetEventForm(); loadDay(); });
+$("today").addEventListener("click", () => { state.day = todayString(); resetEventForm(); loadDay(); });
+
+/* To-dos */
+function todoItem(todo) {
+  const item = el("li", todo.done ? "done" : "");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = Boolean(todo.done);
+  box.setAttribute("aria-label", (todo.done ? "Mark open: " : "Mark done: ") + todo.title);
+  box.addEventListener("change", () => setTodoDone(todo.id, box.checked));
+  const body = el("div", "body");
+  body.append(el("div", "title", todo.title));
+  if (todo.due) body.append(el("div", "meta", "Due " + todo.due));
+  if (todo.notes) body.append(el("div", "notes", todo.notes));
+  const del = el("button", "del", "\u00d7");
+  del.title = "Delete to-do";
+  del.setAttribute("aria-label", "Delete " + todo.title);
+  del.addEventListener("click", () => removeTodo(todo.id));
+  item.append(box, body, del);
+  return item;
+}
+
+function renderTodoList(listId, todos, emptyText, headingId, label) {
+  const list = $(listId);
+  list.replaceChildren();
+  $(headingId).textContent = label + " (" + todos.length + ")";
+  if (todos.length === 0) {
+    const item = el("li");
+    item.append(el("div", "empty", emptyText));
+    list.append(item);
+    return;
+  }
+  for (const todo of todos) list.append(todoItem(todo));
+}
+
+async function loadTodos() {
+  try {
+    const todos = await api("/api/todos");
+    showError("todoError", "");
+    renderTodoList("openList", todos.filter((todo) => !todo.done), "No open to-dos.", "openHeading", "Open");
+    renderTodoList("doneList", todos.filter((todo) => todo.done), "No done to-dos yet.", "doneHeading", "Done");
+  } catch (err) {
+    showError("todoError", err.message);
+  }
+}
+
+async function setTodoDone(id, done) {
+  try {
+    await api("/api/todos/" + encodeURIComponent(id), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ done }),
+    });
+    await loadTodos();
+  } catch (err) {
+    showError("todoError", err.message);
+    await loadTodos();
+  }
+}
+
+async function removeTodo(id) {
+  if (!confirm("Delete this to-do?")) return;
+  try {
+    await api("/api/todos/" + encodeURIComponent(id), { method: "DELETE" });
+    await loadTodos();
+  } catch (err) {
+    showError("todoError", err.message);
+  }
+}
+
+$("todoForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/todos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: $("todoTitle").value,
+        due: $("todoDue").value,
+        notes: $("todoNotes").value,
+      }),
+    });
+    $("todoForm").reset();
+    await loadTodos();
+  } catch (err) {
+    showError("todoError", err.message);
+  }
+});
 
 loadDay();
 </script>
