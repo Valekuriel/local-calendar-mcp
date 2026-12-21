@@ -42,7 +42,7 @@
 
     /* Header */
     .top { display: flex; align-items: stretch; gap: 10px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; position: relative; z-index: 5; }
-    .brand { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--line-soft); }
+    .brand { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--line-soft); flex: none; min-width: 138px; }
     .brand h1 { font-size: 14px; margin: 0; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
     .clock { color: var(--muted); font-size: 11px; white-space: nowrap; }
     .tabs { display: flex; align-items: center; gap: 2px; }
@@ -144,13 +144,13 @@
 
     @media (max-width: 760px) {
       .top { padding: 8px 10px; gap: 6px 8px; }
-      .brand { border-right: 0; padding-right: 0; }
+      .brand { border-right: 0; padding-right: 0; min-width: 0; }
       .search-wrap { order: 4; flex: 1 0 100%; max-width: none; margin-left: 0; }
       .search-wrap kbd { display: none; }
       .period { order: 3; width: 100%; }
       .period-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
       .tools { margin-left: auto; }
-      .tabs button { padding: 5px 8px; }
+      .tabs button { padding: 5px 6px; font-size: 12px; }
       .view { padding: 8px 8px 24px; }
       .month-grid { grid-template-columns: 22px repeat(7, minmax(0, 1fr)); }
       .weeknum { font-size: 9px; }
@@ -279,12 +279,12 @@
 const PALETTE = ["#8a5a2b", "#4f6b52", "#6a4f73", "#8a463a", "#41607a", "#7a6a35", "#5c5470", "#3f6b6a"];
 const state = {
   view: "month",
-  date: todayISO(),
+  date: "",
   todoFilter: "all",
   editingEvent: null,
   editingTodo: null,
   occurrence: null,
-  newEventDate: todayISO(),
+  newEventDate: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -365,7 +365,9 @@ function eventChip(ev, withTime) {
 
 /* Header and navigation */
 function renderClock() {
-  $("clock").textContent = new Date().toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" });
+  const options = { weekday: "short", month: "short", day: "numeric" };
+  if (window.innerWidth >= 760) options.year = "numeric";
+  $("clock").textContent = new Date().toLocaleDateString(undefined, options);
 }
 function setView(view) { state.view = view; render(); }
 function shiftPeriod(delta) {
@@ -982,8 +984,11 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+state.date = todayISO();
+state.newEventDate = state.date;
 renderClock();
 render();
+window.addEventListener("resize", renderClock);
 </script>
 </body>
 </html>
