@@ -13,7 +13,9 @@ from pathlib import Path
 MINUTE = "%Y-%m-%dT%H:%M"
 DATE_ONLY = "%Y-%m-%d"
 REPEAT_VALUES = ("none", "daily", "weekly")
+REPEAT_STEPS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 MAX_OCCURRENCES = 1000
+MAX_FREE_SLOTS = 200
 
 
 class CalendarError(ValueError):
@@ -81,6 +83,19 @@ def clean_repeat(value: object) -> str:
     return value.strip().lower()
 
 
+def clean_date_opt(value: object, field: str) -> str:
+    """Validate an optional date. An empty value means no date."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise CalendarError(f"Field {field!r} must be a date in the form YYYY-MM-DD.")
+    text = value.strip()
+    if not text:
+        return ""
+    parse_date(text, field)
+    return text[:10]
+
+
 def event_bounds(event: dict) -> tuple[datetime, datetime]:
     """Return the start and exclusive end of one stored event."""
     if event.get("all_day"):
@@ -90,17 +105,37 @@ def event_bounds(event: dict) -> tuple[datetime, datetime]:
     return parse_time(event["start"]), parse_time(event["end"])
 
 
+def occurrence_matches(event: dict, occurrence: str) -> bool:
+    """True when the date belongs to the event (as base day or repeat occurrence)."""
+    day = parse_date(occurrence, "occurrence")
+    base_start, _ = event_bounds(event)
+    base_date = base_start.replace(hour=0, minute=0, second=0, microsecond=0)
+    repeat = event.get("repeat") or "none"
+    if repeat not in REPEAT_STEPS:
+        return day == base_date
+    delta = day - base_date
+    step = REPEAT_STEPS[repeat].days
+    if delta.days < 0 or delta.days % step != 0:
+        return False
+    until = event.get("repeat_until") or ""
+    if until and format_date(day) > until:
+        return False
+    return format_date(day) not in (event.get("exdates") or [])
+
+
 def expand_event(event: dict, range_start: datetime, range_end: datetime) -> list[dict]:
     """Expand an event into occurrences that overlap the range."""
     base_start, base_end = event_bounds(event)
     duration = base_end - base_start
     repeat = event.get("repeat") or "none"
     all_day = bool(event.get("all_day"))
-    step = {"none": None, "daily": timedelta(days=1), "weekly": timedelta(days=7)}.get(repeat)
+    step = REPEAT_STEPS.get(repeat)
     if step is None:
         if base_start < range_end and base_end > range_start:
             return [dict(event)]
         return []
+    until = event.get("repeat_until") or ""
+    exdates = set(event.get("exdates") or [])
     occurrences: list[dict] = []
     first = 0
     if base_end <= range_start:
@@ -108,20 +143,40 @@ def expand_event(event: dict, range_start: datetime, range_end: datetime) -> lis
     index = first
     while len(occurrences) < MAX_OCCURRENCES:
         occ_start = base_start + step * index
+        occ_date = format_date(occ_start)
+        if until and occ_date > until:
+            break
         if occ_start >= range_end:
             break
         occ_end = occ_start + duration
-        if occ_end > range_start:
+        if occ_end > range_start and occ_date not in exdates:
             copy = dict(event)
             if all_day:
-                copy["start"] = format_date(occ_start)
+                copy["start"] = occ_date
                 copy["end"] = format_date(occ_end - timedelta(days=1))
             else:
                 copy["start"] = format_time(occ_start)
                 copy["end"] = format_time(occ_end)
+            copy["occurrence_date"] = occ_date
+            copy["series_start"] = event["start"]
+            copy["series_end"] = event["end"]
             occurrences.append(copy)
         index += 1
     return occurrences
+
+
+def _parse_clock(value: object, field: str, *, allow_end_of_day: bool = False) -> tuple[int, int]:
+    if not isinstance(value, str) or ":" not in value:
+        raise CalendarError(f"Field {field!r} must be a time like 08:00.")
+    hours_text, minutes_text = value.strip().split(":", 1)
+    if not (hours_text.isdigit() and minutes_text.isdigit()):
+        raise CalendarError(f"Field {field!r} must be a time like 08:00.")
+    hours, minutes = int(hours_text), int(minutes_text)
+    if allow_end_of_day and (hours, minutes) == (24, 0):
+        return 24, 0
+    if not (0 <= hours < 24 and 0 <= minutes < 60):
+        raise CalendarError(f"Field {field!r} must be a valid time like 08:00.")
+    return hours, minutes
 
 
 class CalendarStore:
@@ -169,6 +224,13 @@ class CalendarStore:
         raise CalendarError(f"Event not found: {event_id}")
 
     @staticmethod
+    def _new_id(existing: set[str]) -> str:
+        event_id = uuid.uuid4().hex[:8]
+        while event_id in existing:
+            event_id = uuid.uuid4().hex[:8]
+        return event_id
+
+    @staticmethod
     def _sorted(events: list[dict]) -> list[dict]:
         return sorted(events, key=lambda item: (item["start"], item["end"], item["title"]))
 
@@ -201,25 +263,30 @@ class CalendarStore:
         notes: str = "",
         all_day: bool = False,
         repeat: str = "none",
+        repeat_until: str = "",
     ) -> dict:
         title = clean_text(title, "title", required=True)
         all_day = clean_bool(all_day, "all_day")
         repeat = clean_repeat(repeat)
+        repeat_until = clean_date_opt(repeat_until, "repeat_until")
         start_value, end_value = self._normalize_fields(all_day, start, end)
+        if repeat_until:
+            if start_value[:10] > repeat_until:
+                raise CalendarError("The series end must not be before the first occurrence.")
+            if repeat == "none":
+                repeat_until = ""
         with self._lock:
             events = self._load()
-            ids = {event["id"] for event in events}
-            event_id = uuid.uuid4().hex[:8]
-            while event_id in ids:
-                event_id = uuid.uuid4().hex[:8]
             now = format_time(datetime.now())
             event = {
-                "id": event_id,
+                "id": self._new_id({item["id"] for item in events}),
                 "title": title,
                 "start": start_value,
                 "end": end_value,
                 "all_day": all_day,
                 "repeat": repeat,
+                "repeat_until": repeat_until,
+                "exdates": [],
                 "notes": clean_text(notes, "notes"),
                 "created_at": now,
                 "updated_at": now,
@@ -272,51 +339,272 @@ class CalendarStore:
         ]
         return self._sorted(matches)
 
-    def update_event(self, event_id: str, **changes: object) -> dict:
+    def _apply_changes(self, event: dict, changes: dict) -> None:
+        """Validate and apply field changes to one event dict in place."""
+        was_all_day = bool(event.get("all_day"))
+        all_day = clean_bool(changes["all_day"], "all_day") if changes.get("all_day") is not None else was_all_day
+        if "title" in changes and changes["title"] is not None:
+            event["title"] = clean_text(changes["title"], "title", required=True)
+        if "notes" in changes and changes["notes"] is not None:
+            event["notes"] = clean_text(changes["notes"], "notes")
+        if "repeat" in changes and changes["repeat"] is not None:
+            event["repeat"] = clean_repeat(changes["repeat"])
+        start_input = changes.get("start") if changes.get("start") else None
+        end_input = (changes.get("end") or None) if "end" in changes else None
+        start_source = start_input if start_input is not None else event["start"]
+        end_source = end_input if end_input is not None else (event["end"] if was_all_day == all_day else None)
+        start_value, end_value = self._normalize_fields(all_day, start_source, end_source)
+        event["all_day"] = all_day
+        event["start"] = start_value
+        event["end"] = end_value
+        if "repeat_until" in changes and changes["repeat_until"] is not None:
+            until = clean_date_opt(changes["repeat_until"], "repeat_until")
+            if until and start_value[:10] > until:
+                raise CalendarError("The series end must not be before the first occurrence.")
+            event["repeat_until"] = until if event["repeat"] != "none" else ""
+        event.setdefault("repeat_until", "")
+        event.setdefault("exdates", [])
+        if event["repeat"] == "none":
+            event["repeat_until"] = ""
+            event["exdates"] = []
+        event["updated_at"] = format_time(datetime.now())
+
+    def update_event(self, event_id: str, *, occurrence: str | None = None, **changes: object) -> dict:
         if not event_id:
             raise CalendarError("Field 'id' is required.")
         with self._lock:
             events = self._load()
             event = self._find(events, event_id)
-            was_all_day = bool(event.get("all_day"))
-            all_day = clean_bool(changes["all_day"], "all_day") if changes.get("all_day") is not None else was_all_day
-            if "title" in changes and changes["title"] is not None:
-                event["title"] = clean_text(changes["title"], "title", required=True)
-            if "notes" in changes and changes["notes"] is not None:
-                event["notes"] = clean_text(changes["notes"], "notes")
-            if "repeat" in changes and changes["repeat"] is not None:
-                event["repeat"] = clean_repeat(changes["repeat"])
-
-            start_input = changes.get("start") if changes.get("start") else None
-            if "end" in changes:
-                end_input = changes.get("end") or None
-            else:
-                end_input = None
-            if all_day:
-                start_value, end_value = self._normalize_fields(
-                    True,
-                    start_input if start_input is not None else event["start"],
-                    end_input if end_input is not None else (event["end"] if was_all_day else None),
-                )
-            else:
-                start_value, end_value = self._normalize_fields(
-                    False,
-                    start_input if start_input is not None else event["start"],
-                    end_input if end_input is not None else (event["end"] if not was_all_day else None),
-                )
-            event["all_day"] = all_day
-            event["start"] = start_value
-            event["end"] = end_value
-            event["updated_at"] = format_time(datetime.now())
+            recurring = (event.get("repeat") or "none") != "none"
+            if occurrence and recurring:
+                if not occurrence_matches(event, occurrence):
+                    raise CalendarError(f"Date {occurrence} is not part of this series.")
+                day = parse_date(occurrence, "occurrence")
+                found = expand_event(event, day, day + timedelta(days=1))
+                if not found:
+                    raise CalendarError(f"Date {occurrence} is not part of this series.")
+                single = {"id": self._new_id({item["id"] for item in events})}
+                for key in ("title", "start", "end", "all_day", "repeat", "notes"):
+                    single[key] = found[0][key]
+                single["repeat"] = clean_repeat(changes.get("repeat")) if changes.get("repeat") is not None else "none"
+                single["repeat_until"] = ""
+                single["exdates"] = []
+                now = format_time(datetime.now())
+                single["created_at"] = now
+                single["updated_at"] = now
+                occurrence_day = format_date(day)
+                event.setdefault("exdates", [])
+                if occurrence_day not in event["exdates"]:
+                    event["exdates"].append(occurrence_day)
+                event["updated_at"] = now
+                # Apply only fields that make sense for the single copy.
+                single_changes = {key: value for key, value in changes.items() if key != "repeat"}
+                self._apply_changes(single, single_changes)
+                events.append(single)
+                self._save(events)
+                return single
+            self._apply_changes(event, changes)
             self._save(events)
         return event
 
-    def delete_event(self, event_id: str) -> dict:
+    def delete_event(self, event_id: str, occurrence: str | None = None) -> dict:
         if not event_id:
             raise CalendarError("Field 'id' is required.")
         with self._lock:
             events = self._load()
             event = self._find(events, event_id)
+            recurring = (event.get("repeat") or "none") != "none"
+            if occurrence and recurring:
+                if not occurrence_matches(event, occurrence):
+                    raise CalendarError(f"Date {occurrence} is not part of this series.")
+                base_start, base_end = event_bounds(event)
+                step = REPEAT_STEPS[event["repeat"]]
+                occurrence_day = parse_date(occurrence, "occurrence")
+                if occurrence_day == base_start.replace(hour=0, minute=0, second=0, microsecond=0):
+                    next_start = base_start + step
+                    next_date = format_date(next_start)
+                    until = event.get("repeat_until") or ""
+                    if until and next_date > until:
+                        events.remove(event)
+                    else:
+                        duration = base_end - base_start
+                        if event.get("all_day"):
+                            event["start"] = next_date
+                            event["end"] = format_date(next_start + duration - timedelta(days=1))
+                        else:
+                            event["start"] = format_time(next_start)
+                            event["end"] = format_time(next_start + duration)
+                        event["updated_at"] = format_time(datetime.now())
+                else:
+                    event.setdefault("exdates", [])
+                    if format_date(occurrence_day) not in event["exdates"]:
+                        event["exdates"].append(format_date(occurrence_day))
+                    event["updated_at"] = format_time(datetime.now())
+                self._save(events)
+                return event
             events.remove(event)
             self._save(events)
         return event
+
+    def move_event(self, event_id: str, start: str, occurrence: str | None = None) -> dict:
+        """Move an event to a new start and keep its duration."""
+        if not event_id:
+            raise CalendarError("Field 'id' is required.")
+        with self._lock:
+            events = self._load()
+            event = self._find(events, event_id)
+        target = event
+        recurring = (event.get("repeat") or "none") != "none"
+        if occurrence and recurring:
+            if not occurrence_matches(event, occurrence):
+                raise CalendarError(f"Date {occurrence} is not part of this series.")
+            day = parse_date(occurrence, "occurrence")
+            found = expand_event(event, day, day + timedelta(days=1))
+            if not found:
+                raise CalendarError(f"Date {occurrence} is not part of this series.")
+            target = found[0]
+        old_start, old_end = event_bounds(target)
+        duration = old_end - old_start
+        if target.get("all_day"):
+            new_start = parse_date(start, "start")
+            if recurring and not occurrence:
+                # Series start dates move as whole days.
+                new_end = new_start + duration - timedelta(days=1)
+                return self.update_event(event_id, start=format_date(new_start), end=format_date(new_end))
+            new_end = new_start + duration - timedelta(days=1)
+            new_start_text, new_end_text = format_date(new_start), format_date(new_end)
+        else:
+            new_start = parse_time(start)
+            new_start_text, new_end_text = format_time(new_start), format_time(new_start + duration)
+        if recurring and occurrence:
+            return self.update_event(event_id, occurrence=occurrence, start=new_start_text, end=new_end_text)
+        return self.update_event(event_id, start=new_start_text, end=new_end_text)
+
+    def end_series(self, event_id: str, last_date: str = "") -> dict:
+        """Stop a repeating event. With last_date the series ends on that day; without it the repeat stops and the first event stays."""
+        if not event_id:
+            raise CalendarError("Field 'id' is required.")
+        with self._lock:
+            events = self._load()
+            event = self._find(events, event_id)
+        if (event.get("repeat") or "none") == "none":
+            raise CalendarError("This event does not repeat.")
+        if last_date:
+            until = clean_date_opt(last_date, "last_date")
+            if not until:
+                raise CalendarError("Field 'last_date' must be a date in the form YYYY-MM-DD.")
+            return self.update_event(event_id, repeat_until=until)
+        return self.update_event(event_id, repeat="none")
+
+    def all_events(self) -> list[dict]:
+        with self._lock:
+            return self._load()
+
+    def import_events(self, items: object, replace: bool = False) -> dict:
+        """Import stored event objects. In merge mode only events with new ids are added."""
+        if not isinstance(items, list):
+            raise CalendarError("Field 'events' must be a list.")
+        cleaned: list[dict] = []
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise CalendarError(f"Event {index} must be an object.")
+            event_id = clean_text(item.get("id"), "id", required=True)
+            title = clean_text(item.get("title"), "title", required=True)
+            all_day = bool(item.get("all_day", False))
+            start, end = self._normalize_fields(all_day, item.get("start"), item.get("end"))
+            repeat = clean_repeat(item.get("repeat"))
+            repeat_until = clean_date_opt(item.get("repeat_until"), "repeat_until")
+            exdates = item.get("exdates") or []
+            if not isinstance(exdates, list) or any(not isinstance(day, str) for day in exdates):
+                raise CalendarError(f"Event {index} has an invalid 'exdates' list.")
+            cleaned.append({
+                "id": event_id,
+                "title": title,
+                "start": start,
+                "end": end,
+                "all_day": all_day,
+                "repeat": repeat,
+                "repeat_until": repeat_until if repeat != "none" else "",
+                "exdates": [day for day in exdates if day] if repeat != "none" else [],
+                "notes": clean_text(item.get("notes"), "notes"),
+                "created_at": clean_text(item.get("created_at"), "created_at"),
+                "updated_at": format_time(datetime.now()),
+            })
+        with self._lock:
+            events = [] if replace else self._load()
+            existing = {event["id"] for event in events}
+            added = 0
+            for event in cleaned:
+                if event["id"] in existing:
+                    continue
+                events.append(event)
+                existing.add(event["id"])
+                added += 1
+            self._save(events)
+        return {"added": added, "total": len(events), "replaced": replace}
+
+    def free_slots(
+        self,
+        start: str,
+        end: str,
+        min_minutes: int = 30,
+        day_start: str = "08:00",
+        day_end: str = "22:00",
+    ) -> list[dict]:
+        """Find free gaps between timed events inside the day window of each day in the range."""
+        range_start = parse_time(start)
+        range_end = parse_time(end, is_end=True)
+        if range_end <= range_start:
+            raise CalendarError("The end of the range must be after its start.")
+        try:
+            min_minutes = int(min_minutes)
+        except (TypeError, ValueError) as exc:
+            raise CalendarError("Field 'min_minutes' must be a number.") from exc
+        if not 1 <= min_minutes <= 1440:
+            raise CalendarError("Field 'min_minutes' must be between 1 and 1440.")
+        start_h, start_m = _parse_clock(day_start, "day_start")
+        end_h, end_m = _parse_clock(day_end, "day_end", allow_end_of_day=True)
+        if (end_h * 60 + end_m) <= (start_h * 60 + start_m):
+            raise CalendarError("Field 'day_end' must be after 'day_start'.")
+        busy: list[tuple[datetime, datetime]] = []
+        for event in self._expand_range(range_start, range_end):
+            if event.get("all_day"):
+                continue
+            ev_start, ev_end = event_bounds(event)
+            ev_start, ev_end = max(ev_start, range_start), min(ev_end, range_end)
+            if ev_start < ev_end:
+                busy.append((ev_start, ev_end))
+        busy.sort()
+        merged: list[tuple[datetime, datetime]] = []
+        for item_start, item_end in busy:
+            if merged and item_start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], item_end))
+            else:
+                merged.append((item_start, item_end))
+        slots: list[dict] = []
+        day = range_start.replace(hour=0, minute=0, second=0, microsecond=0)
+        while day < range_end and len(slots) < MAX_FREE_SLOTS:
+            window_start = max(day + timedelta(hours=start_h, minutes=start_m), range_start)
+            window_end = min(day + timedelta(hours=end_h, minutes=end_m), range_end)
+            cursor = window_start
+            if window_end > window_start:
+                for busy_start, busy_end in merged:
+                    if busy_end <= cursor:
+                        continue
+                    if busy_start >= window_end:
+                        break
+                    if busy_start > cursor:
+                        self._add_slot(slots, cursor, min(busy_start, window_end), min_minutes)
+                    cursor = max(cursor, busy_end)
+                    if cursor >= window_end:
+                        break
+                if cursor < window_end:
+                    self._add_slot(slots, cursor, window_end, min_minutes)
+            day += timedelta(days=1)
+        return slots
+
+    @staticmethod
+    def _add_slot(slots: list[dict], gap_start: datetime, gap_end: datetime, min_minutes: int) -> None:
+        minutes = int((gap_end - gap_start).total_seconds() // 60)
+        if minutes >= min_minutes and len(slots) < MAX_FREE_SLOTS:
+            slots.append({"start": format_time(gap_start), "end": format_time(gap_end), "minutes": minutes})

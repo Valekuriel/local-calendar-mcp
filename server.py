@@ -15,7 +15,7 @@ from calendar_store import CalendarError, CalendarStore
 from todo_store import TodoStore
 
 SERVER_NAME = "local-calendar"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 PROTOCOL_VERSION = "2025-03-26"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -23,8 +23,14 @@ BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATA = BASE_DIR / "data" / "events.json"
 DEFAULT_TODOS = BASE_DIR / "data" / "todos.json"
 
-EVENT_FIELDS = ("title", "start", "end", "notes", "all_day", "repeat")
+EVENT_FIELDS = ("title", "start", "end", "notes", "all_day", "repeat", "repeat_until")
 TODO_FIELDS = ("title", "notes", "due", "done")
+TODO_TOOL_NAMES = ("create_todo", "list_todos", "complete_todo", "update_todo", "delete_todo")
+DATA_TOOL_NAMES = ("export_data", "import_data")
+EVENT_TOOL_NAMES = (
+    "create_event", "list_events", "update_event", "delete_event", "upcoming_events",
+    "find_free_slots", "move_event", "end_series",
+)
 
 EVENT_TOOLS = [
     {
@@ -39,6 +45,7 @@ EVENT_TOOLS = [
                 "notes": {"type": "string", "description": "Optional notes."},
                 "all_day": {"type": "boolean", "description": "Whole-day event. Default: false."},
                 "repeat": {"type": "string", "enum": ["none", "daily", "weekly"], "description": "Repeat rule. Default: none."},
+                "repeat_until": {"type": "string", "description": "Optional last day of a repeat series as YYYY-MM-DD (inclusive)."},
             },
             "required": ["title", "start"],
         },
@@ -57,7 +64,7 @@ EVENT_TOOLS = [
     },
     {
         "name": "update_event",
-        "description": "Change an event. Only the given fields are changed. Changing a repeating event changes the whole series.",
+        "description": "Change an event. Only the given fields are changed. Changing a repeating event changes the whole series, or only one occurrence when occurrence is given (that day becomes a separate event).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -68,16 +75,61 @@ EVENT_TOOLS = [
                 "notes": {"type": "string"},
                 "all_day": {"type": "boolean"},
                 "repeat": {"type": "string", "enum": ["none", "daily", "weekly"]},
+                "repeat_until": {"type": "string", "description": "Last day of the series as YYYY-MM-DD. An empty string clears it."},
+                "occurrence": {"type": "string", "description": "Optional occurrence date YYYY-MM-DD for a repeating event. Changes only that occurrence."},
             },
             "required": ["id"],
         },
     },
     {
         "name": "delete_event",
-        "description": "Delete an event (the whole series when it repeats) by id.",
+        "description": "Delete an event by id. For a repeating event the whole series is deleted, or only one occurrence when occurrence is given.",
         "inputSchema": {
             "type": "object",
-            "properties": {"id": {"type": "string", "description": "Event id."}},
+            "properties": {
+                "id": {"type": "string", "description": "Event id."},
+                "occurrence": {"type": "string", "description": "Optional occurrence date YYYY-MM-DD for a repeating event."},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "find_free_slots",
+        "description": "Find free time gaps between timed events in a date range, inside a daily time window. All-day events are ignored.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "Range start as YYYY-MM-DD or YYYY-MM-DDTHH:MM."},
+                "end": {"type": "string", "description": "Range end as YYYY-MM-DD or YYYY-MM-DDTHH:MM. A date-only end includes that whole day."},
+                "min_minutes": {"type": "integer", "description": "Shortest gap in minutes (default 30)."},
+                "day_start": {"type": "string", "description": "Start of the daily window as HH:MM (default 08:00)."},
+                "day_end": {"type": "string", "description": "End of the daily window as HH:MM (default 22:00)."},
+            },
+            "required": ["start", "end"],
+        },
+    },
+    {
+        "name": "move_event",
+        "description": "Move an event to a new start time or date and keep its duration. For a repeating event the whole series moves, or only one occurrence when occurrence is given.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Event id."},
+                "start": {"type": "string", "description": "New start as YYYY-MM-DDTHH:MM (or YYYY-MM-DD for all-day events)."},
+                "occurrence": {"type": "string", "description": "Optional occurrence date YYYY-MM-DD for a repeating event."},
+            },
+            "required": ["id", "start"],
+        },
+    },
+    {
+        "name": "end_series",
+        "description": "Stop a repeating event. With last_date the series ends on that day (inclusive). Without last_date the repeat stops and only the first event stays.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Event id."},
+                "last_date": {"type": "string", "description": "Optional last day of the series as YYYY-MM-DD."},
+            },
             "required": ["id"],
         },
     },
@@ -163,7 +215,27 @@ TODO_TOOLS = [
     },
 ]
 
-TOOLS = EVENT_TOOLS + TODO_TOOLS
+DATA_TOOLS = [
+    {
+        "name": "export_data",
+        "description": "Export all stored events and to-dos as JSON. Import it again with import_data.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "import_data",
+        "description": "Import events and/or to-dos from export_data output. mode 'merge' (default) adds items with new ids only; mode 'replace' replaces the whole list of the given kind. Validate the data before replacing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "events": {"type": "array", "items": {"type": "object"}, "description": "Events to import."},
+                "todos": {"type": "array", "items": {"type": "object"}, "description": "To-dos to import."},
+                "mode": {"type": "string", "enum": ["merge", "replace"], "description": "Default: merge."},
+            },
+        },
+    },
+]
+
+TOOLS = EVENT_TOOLS + TODO_TOOLS + DATA_TOOLS
 
 
 def pick_fields(data: dict, field_names: tuple[str, ...]) -> dict:
@@ -174,17 +246,26 @@ def call_event_tool(store: CalendarStore, name: str, args: dict) -> object:
     if name == "create_event":
         return store.create_event(
             args.get("title", ""), args.get("start", ""), args.get("end"), args.get("notes", ""),
-            bool(args.get("all_day", False)), args.get("repeat", "none"),
+            bool(args.get("all_day", False)), args.get("repeat", "none"), args.get("repeat_until", ""),
         )
     if name == "list_events":
         return store.list_events(date=args.get("date"), start=args.get("start"), end=args.get("end"))
     if name == "update_event":
         event_id = args.get("id", "")
-        return store.update_event(event_id, **pick_fields(args, EVENT_FIELDS))
+        return store.update_event(event_id, occurrence=args.get("occurrence") or None, **pick_fields(args, EVENT_FIELDS))
     if name == "delete_event":
-        return store.delete_event(args.get("id", ""))
+        return store.delete_event(args.get("id", ""), occurrence=args.get("occurrence") or None)
     if name == "upcoming_events":
         return store.upcoming_events(args.get("from_time"), args.get("limit", 10))
+    if name == "find_free_slots":
+        return store.free_slots(
+            args.get("start", ""), args.get("end", ""), args.get("min_minutes", 30),
+            args.get("day_start", "08:00"), args.get("day_end", "22:00"),
+        )
+    if name == "move_event":
+        return store.move_event(args.get("id", ""), args.get("start", ""), occurrence=args.get("occurrence") or None)
+    if name == "end_series":
+        return store.end_series(args.get("id", ""), args.get("last_date", ""))
     raise CalendarError(f"Unknown tool: {name}")
 
 
@@ -207,6 +288,27 @@ def search_all(events: CalendarStore, todos: TodoStore, query: object) -> dict:
     if not isinstance(query, str) or not query.strip():
         return {"events": [], "todos": []}
     return {"events": events.search_events(query), "todos": todos.search_todos(query)}
+
+
+def export_all(events: CalendarStore, todos: TodoStore) -> dict:
+    event_list = events.all_events()
+    todo_list = todos.all_todos()
+    return {"events": event_list, "todos": todo_list, "counts": {"events": len(event_list), "todos": len(todo_list)}}
+
+
+def import_all(events: CalendarStore, todos: TodoStore, args: dict) -> dict:
+    mode = (args.get("mode") or "merge").strip().lower()
+    if mode not in ("merge", "replace"):
+        raise CalendarError("Field 'mode' must be 'merge' or 'replace'.")
+    if "events" not in args and "todos" not in args:
+        raise CalendarError("Give 'events' and/or 'todos' to import.")
+    replace = mode == "replace"
+    result: dict = {"mode": mode}
+    if "events" in args:
+        result["events"] = events.import_events(args["events"], replace=replace)
+    if "todos" in args:
+        result["todos"] = todos.import_todos(args["todos"], replace=replace)
+    return result
 
 
 def handle_rpc(events: CalendarStore, todos: TodoStore, request: dict) -> dict | None:
@@ -236,10 +338,16 @@ def handle_rpc(events: CalendarStore, todos: TodoStore, request: dict) -> dict |
         try:
             if name == "search":
                 payload: object = search_all(events, todos, arguments.get("query", ""))
-            elif name.endswith("_todo") or name == "list_todos":
+            elif name in TODO_TOOL_NAMES:
                 payload = call_todo_tool(todos, name, arguments)
-            else:
+            elif name == "export_data":
+                payload = export_all(events, todos)
+            elif name == "import_data":
+                payload = import_all(events, todos, arguments)
+            elif name in EVENT_TOOL_NAMES:
                 payload = call_event_tool(events, name, arguments)
+            else:
+                raise CalendarError(f"Unknown tool: {name}")
         except CalendarError as exc:
             return _result(request_id, {"content": [{"type": "text", "text": str(exc)}], "isError": True})
         return _result(request_id, {"content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]})
@@ -274,7 +382,7 @@ class CalendarHandler(BaseHTTPRequestHandler):
     store: CalendarStore
     todo_store: TodoStore
     ui_path = BASE_DIR / "ui.html"
-    server_version = "LocalCalendar/1.2"
+    server_version = "LocalCalendar/1.3"
 
     def log_message(self, format: str, *args: object) -> None:
         if os.environ.get("CALENDAR_LOG"):
@@ -321,6 +429,13 @@ class CalendarHandler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, self.todo_store.list_todos(query.get("status", "all")))
             elif url.path == "/api/search":
                 self._json(HTTPStatus.OK, search_all(self.store, self.todo_store, query.get("q", "")))
+            elif url.path == "/api/free-slots":
+                self._json(HTTPStatus.OK, self.store.free_slots(
+                    query.get("start", ""), query.get("end", ""), query.get("min_minutes", 30),
+                    query.get("day_start", "08:00"), query.get("day_end", "22:00"),
+                ))
+            elif url.path == "/api/export":
+                self._json(HTTPStatus.OK, export_all(self.store, self.todo_store))
             elif url.path == "/health":
                 self._json(HTTPStatus.OK, {"status": "ok"})
             else:
@@ -349,13 +464,15 @@ class CalendarHandler(BaseHTTPRequestHandler):
                 data = self._body_json()
                 event = self.store.create_event(
                     data.get("title", ""), data.get("start", ""), data.get("end"), data.get("notes", ""),
-                    bool(data.get("all_day", False)), data.get("repeat", "none"),
+                    bool(data.get("all_day", False)), data.get("repeat", "none"), data.get("repeat_until", ""),
                 )
                 self._json(HTTPStatus.CREATED, event)
             elif url.path == "/api/todos":
                 data = self._body_json()
                 todo = self.todo_store.create_todo(data.get("title", ""), data.get("notes", ""), data.get("due", ""))
                 self._json(HTTPStatus.CREATED, todo)
+            elif url.path == "/api/import":
+                self._json(HTTPStatus.OK, import_all(self.store, self.todo_store, self._body_json()))
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
         except CalendarError as exc:
@@ -363,11 +480,14 @@ class CalendarHandler(BaseHTTPRequestHandler):
 
     def do_PATCH(self) -> None:
         url = urlparse(self.path)
+        query = {key: values[-1] for key, values in parse_qs(url.query).items()}
         try:
             if url.path.startswith("/api/events/"):
                 event_id = url.path[len("/api/events/"):]
                 data = self._body_json()
-                self._json(HTTPStatus.OK, self.store.update_event(event_id, **pick_fields(data, EVENT_FIELDS)))
+                self._json(HTTPStatus.OK, self.store.update_event(
+                    event_id, occurrence=query.get("occurrence") or None, **pick_fields(data, EVENT_FIELDS),
+                ))
             elif url.path.startswith("/api/todos/"):
                 todo_id = url.path[len("/api/todos/"):]
                 data = self._body_json()
@@ -379,9 +499,12 @@ class CalendarHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         url = urlparse(self.path)
+        query = {key: values[-1] for key, values in parse_qs(url.query).items()}
         try:
             if url.path.startswith("/api/events/"):
-                self._json(HTTPStatus.OK, self.store.delete_event(url.path[len("/api/events/"):]))
+                self._json(HTTPStatus.OK, self.store.delete_event(
+                    url.path[len("/api/events/"):], occurrence=query.get("occurrence") or None,
+                ))
             elif url.path.startswith("/api/todos/"):
                 self._json(HTTPStatus.OK, self.todo_store.delete_todo(url.path[len("/api/todos/"):]))
             else:

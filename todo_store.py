@@ -154,3 +154,36 @@ class TodoStore:
             todos.remove(todo)
             self._save(todos)
         return todo
+
+    def all_todos(self) -> list[dict]:
+        with self._lock:
+            return self._load()
+
+    def import_todos(self, items: object, replace: bool = False) -> dict:
+        """Import stored to-do objects. In merge mode only to-dos with new ids are added."""
+        if not isinstance(items, list):
+            raise CalendarError("Field 'todos' must be a list.")
+        cleaned: list[dict] = []
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise CalendarError(f"To-do {index} must be an object.")
+            cleaned.append({
+                "id": clean_text(item.get("id"), "id", required=True),
+                "title": clean_text(item.get("title"), "title", required=True),
+                "notes": clean_text(item.get("notes"), "notes"),
+                "due": clean_due(item.get("due")),
+                "done": bool(item.get("done", False)),
+                "created": clean_text(item.get("created"), "created"),
+            })
+        with self._lock:
+            todos = [] if replace else self._load()
+            existing = {todo["id"] for todo in todos}
+            added = 0
+            for todo in cleaned:
+                if todo["id"] in existing:
+                    continue
+                todos.append(todo)
+                existing.add(todo["id"])
+                added += 1
+            self._save(todos)
+        return {"added": added, "total": len(todos), "replaced": replace}

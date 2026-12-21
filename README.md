@@ -1,6 +1,6 @@
 # Local Calendar MCP Server
 
-A small local calendar and to-do list. It runs as an MCP server (stdio and HTTP on `127.0.0.1`) and serves a dark, compact web page with month, week, day and to-do views. It needs only Python 3.10+ with the standard library. No dependencies.
+A small local calendar and to-do list. It runs as an MCP server (stdio and HTTP on `127.0.0.1`) and serves a flat, dense web page in warm dark gray with amber accents, with month, week, day and to-do views. A small desktop launcher opens the same page in its own window. It needs only Python 3.10+ with the standard library. No dependencies.
 
 ## Files
 
@@ -10,7 +10,8 @@ A small local calendar and to-do list. It runs as an MCP server (stdio and HTTP 
 | `calendar_store.py` | JSON file storage for events, including all-day events and simple repeat rules |
 | `todo_store.py` | JSON file storage for to-dos |
 | `ui.html` | Web page with month, week, day and to-do views |
-| `start.vbs` / `start.bat` | Start the HTTP server in the background (no console window) |
+| `desktop.py` | Desktop launcher: starts the server if needed and opens the UI in its own window |
+| `start.vbs` / `start.bat` | Start the server in the background and open the desktop window (no console window) |
 | `tests/test_calendar.py` | Headless tests |
 | `data/events.json` | Your events (created on first start, ignored by git) |
 | `data/todos.json` | Your to-dos (tracked in git) |
@@ -19,9 +20,9 @@ A small local calendar and to-do list. It runs as an MCP server (stdio and HTTP 
 
 ### Option A: Double-click
 
-Double-click `start.vbs`. The HTTP server starts hidden on `http://127.0.0.1:8765/`. The web page is at `http://127.0.0.1:8765/` and the MCP endpoint is at `http://127.0.0.1:8765/mcp`.
+Double-click `start.vbs`. The HTTP server starts hidden on `http://127.0.0.1:8765/` if it is not running yet, and the desktop window opens on the same page. The window is a frameless Microsoft Edge app window (`--app` mode, no Electron); if Edge is missing, the default browser opens instead. Closing the window does not stop the server. The web page is at `http://127.0.0.1:8765/` and the MCP endpoint is at `http://127.0.0.1:8765/mcp`.
 
-`start.bat` does the same from a command line.
+`start.bat` does the same from a command line. To start only the server without a window, run `python server.py --http` (see below).
 
 The server listens only on `127.0.0.1`, so Windows does not show a firewall warning. If it is already running, a second start exits quietly.
 
@@ -88,16 +89,21 @@ Event times are local ISO values like `2026-12-21T14:00`. A date alone (`2026-12
 
 ### Events
 
-An event has the fields `id`, `title`, `start`, `end`, `all_day`, `repeat` (`none`, `daily` or `weekly`), `notes`, `created_at` and `updated_at`. All-day events use dates (`2026-12-21`) for `start` and `end`. Repeating events are stored once and expanded into occurrences when listed. Changing or deleting a repeating event changes the whole series.
+An event has the fields `id`, `title`, `start`, `end`, `all_day`, `repeat` (`none`, `daily` or `weekly`), `repeat_until` (optional last day of the series), `exdates` (skipped occurrence days), `notes`, `created_at` and `updated_at`. All-day events use dates (`2026-12-21`) for `start` and `end`; a multi-day all-day event has an inclusive `end` date. Repeating events are stored once and expanded into occurrences when listed. Occurrences carry `occurrence_date`, `series_start` and `series_end`.
+
+Changing or deleting a repeating event changes the whole series by default. Give `occurrence` (a date `YYYY-MM-DD` from the series) to change or delete only that occurrence. A changed single occurrence becomes its own event and leaves the series; the series skips that day.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `create_event` | `title`, `start`, optional `end` (default start + 1 hour, or one day when `all_day`), optional `notes`, optional `all_day`, optional `repeat` | The new event with its `id` |
+| `create_event` | `title`, `start`, optional `end` (default start + 1 hour, or one day when `all_day`), optional `notes`, optional `all_day`, optional `repeat`, optional `repeat_until` | The new event with its `id` |
 | `list_events` | `date`, or both `start` and `end` | Matching events and occurrences, sorted by start |
-| `update_event` | `id`, plus any of `title`, `start`, `end`, `notes`, `all_day`, `repeat` | The changed event |
-| `delete_event` | `id` | The deleted event |
+| `update_event` | `id`, plus any of `title`, `start`, `end`, `notes`, `all_day`, `repeat`, `repeat_until`, `occurrence` | The changed event |
+| `delete_event` | `id`, optional `occurrence` | The changed series or deleted event |
 | `upcoming_events` | optional `from_time` (default now), optional `limit` (1-100, default 10) | Next events and occurrences, sorted by start |
 | `search` | `query` | Matching events and to-dos (title and notes) |
+| `find_free_slots` | `start`, `end`, optional `min_minutes` (default 30), optional `day_start` (default `08:00`), optional `day_end` (default `22:00`) | Free gaps between timed events with `start`, `end` and `minutes`. All-day events are ignored |
+| `move_event` | `id`, `start`, optional `occurrence` | The moved event. The duration stays the same; for all-day events `start` is a date |
+| `end_series` | `id`, optional `last_date` | The changed event. With `last_date` the series ends on that day; without it the repeat stops and the first event stays |
 
 ### To-dos
 
@@ -111,19 +117,28 @@ A to-do has the fields `id`, `title`, `notes`, `due` (optional date `YYYY-MM-DD`
 | `update_todo` | `id`, plus any of `title`, `notes`, `due`, `done` | The changed to-do |
 | `delete_todo` | `id` | The deleted to-do |
 
+### Data
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `export_data` | none | `{"events": [...], "todos": [...], "counts": {...}}` |
+| `import_data` | `events` and/or `todos`, optional `mode` (`merge` or `replace`, default `merge`) | `{"mode": ..., "events": {"added", "total", "replaced"}, ...}` |
+
+`merge` adds only items with ids that are not there yet. `replace` replaces the whole list of the given kind; check your data first, because it removes anything not in the import. Each save is atomic.
+
 Events are stored in `data/events.json` and to-dos in `data/todos.json`, each as a JSON list. Each save writes a temporary file first and then replaces the data file, so a crash cannot leave a half-written file.
 
 ## Web UI
 
-Open `http://127.0.0.1:8765/`. The page is dark gray and compact and works at phone width.
+Open `http://127.0.0.1:8765/`. The page is warm dark gray (`#1c1b19` / `#232120`) with amber accents (`#d9a441`), flat and square, and works at phone width.
 
-- **Header**: title, today's date, and a search box for events and to-dos. Click a result to edit an event or jump to a to-do.
-- **Month**: week grid from Monday to Sunday. Today is marked. Events show as colored blocks; click a block to edit it, click a day to open the day view. Up to four blocks show per day, then "+N more".
-- **Week**: seven day columns with hour rows and an all-day row. Events show as colored blocks; click a block to edit it.
+- **Header**: title, today's date, view tabs, period navigation, a search box for events and to-dos (results open as an overlay), and "+ Event". Click a result to edit an event or jump to a to-do.
+- **Month**: week grid from Monday to Sunday with week numbers. Today is marked. Events show as colored blocks; click a block to edit it, click a day to open the day view, double-click a day for a new event on that day. Up to three blocks show per day (two at phone width), then "+N more".
+- **Week**: seven day columns with hour rows, a sticky day header and all-day row, and colored event blocks. Click a block to edit it; double-click an empty column for a new event.
 - **Day**: one day with hour rows, all-day row and colored event blocks.
 - **To-dos**: filter by All, Open or Done. Open and done to-dos are in separate lists. Tick a box to mark a to-do done or open again. Overdue open to-dos show a red "Overdue" label. Add with the form; edit or delete with the buttons on each row.
 
-The event dialog edits title, all-day flag, repeat (none, daily, weekly), date, start, end and notes. An end time earlier than or equal to the start time ends on the next day. The to-do dialog edits title, due date, notes and done.
+The event dialog edits title, all-day flag (with inclusive end date for multi-day events), repeat (none, daily, weekly) with optional end date, date, start, end and notes. For a repeating event you choose whether a change or delete applies to the whole series or only this occurrence. An end time earlier than or equal to the start time ends on the next day. The to-do dialog edits title, due date, notes and done.
 
 ### Keyboard shortcuts
 
@@ -146,13 +161,16 @@ All endpoints are on `127.0.0.1`.
 | `GET /api/events?start=...&end=...` | Events in a range |
 | `GET /api/events?upcoming=10` | Next events |
 | `POST /api/events` | Create an event (JSON body like the MCP tool arguments) |
-| `PATCH /api/events/<id>` | Change an event |
-| `DELETE /api/events/<id>` | Delete an event |
+| `PATCH /api/events/<id>` | Change an event (add `?occurrence=YYYY-MM-DD` for one occurrence) |
+| `DELETE /api/events/<id>` | Delete an event (add `?occurrence=YYYY-MM-DD` for one occurrence) |
 | `GET /api/todos?status=all\|open\|done` | List to-dos |
 | `POST /api/todos` | Create a to-do |
 | `PATCH /api/todos/<id>` | Change a to-do, for example `{"done": true}` |
 | `DELETE /api/todos/<id>` | Delete a to-do |
 | `GET /api/search?q=...` | Search events and to-dos; returns `{"events": [...], "todos": [...]}` |
+| `GET /api/free-slots?start=...&end=...&min_minutes=30&day_start=08:00&day_end=22:00` | Free time gaps |
+| `GET /api/export` | All events and to-dos as JSON |
+| `POST /api/import` | Import with the same body as `import_data` |
 | `GET /health` | Health check |
 
 ## Tests
@@ -161,4 +179,4 @@ All endpoints are on `127.0.0.1`.
 python -m unittest discover -s tests -v
 ```
 
-The tests are headless. They cover both stores, all-day events, daily and weekly repeat, search, the stdio MCP handshake and tool calls, the HTTP MCP endpoint, the REST API, and the web page.
+The tests are headless. They cover both stores, all-day and multi-day events, daily and weekly repeat, series end, single-occurrence edit and delete, moving events, free slots, export and import, search, the stdio MCP handshake and tool calls, the HTTP MCP endpoint, the REST API, and the web page.

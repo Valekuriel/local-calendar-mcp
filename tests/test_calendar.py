@@ -122,6 +122,106 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.search_events("insurance")[0]["title"], "Dentist")
         self.assertEqual(self.store.search_events("nothing"), [])
 
+    def test_repeat_until(self) -> None:
+        daily = self.store.create_event("Standup", "2026-12-21T09:00", repeat="daily", repeat_until="2026-12-23")
+        self.assertEqual(daily["repeat_until"], "2026-12-23")
+        self.assertEqual(len(self.store.list_events(start="2026-12-21", end="2026-12-27")), 3)
+        self.assertEqual(self.store.list_events(date="2026-12-24"), [])
+        with self.assertRaises(CalendarError):
+            self.store.create_event("Bad", "2026-12-24T09:00", repeat="daily", repeat_until="2026-12-23")
+        until = self.store.update_event(daily["id"], repeat_until="2026-12-25")
+        self.assertEqual(len(self.store.list_events(date="2026-12-25")), 1)
+        cleared = self.store.update_event(daily["id"], repeat_until="")
+        self.assertEqual(cleared["repeat_until"], "")
+        self.assertEqual(len(self.store.list_events(date="2026-12-31")), 1)
+
+    def test_single_occurrence_edit_and_delete(self) -> None:
+        daily = self.store.create_event("Standup", "2026-12-21T09:00", repeat="daily")
+        single = self.store.update_event(daily["id"], occurrence="2026-12-23", title="Standup long", start="2026-12-23T10:00", end="2026-12-23T11:00")
+        self.assertNotEqual(single["id"], daily["id"])
+        self.assertEqual((single["title"], single["repeat"], single["start"]), ("Standup long", "none", "2026-12-23T10:00"))
+        day23 = self.store.list_events(date="2026-12-23")
+        self.assertEqual([(item["title"], item["start"]) for item in day23], [("Standup long", "2026-12-23T10:00")])
+        self.assertEqual(self.store.list_events(date="2026-12-22")[0]["title"], "Standup")
+        self.assertEqual(self.store.list_events(date="2026-12-24")[0]["title"], "Standup")
+
+        self.store.delete_event(daily["id"], occurrence="2026-12-25")
+        self.assertEqual(self.store.list_events(date="2026-12-25"), [])
+        self.assertEqual(len(self.store.list_events(date="2026-12-26")), 1)
+        with self.assertRaises(CalendarError):
+            self.store.delete_event(daily["id"], occurrence="2026-12-25")
+        with self.assertRaises(CalendarError):
+            self.store.update_event(daily["id"], occurrence="2026-12-23", title="x")
+
+        # Removing the first occurrence moves the series start by one step.
+        second = self.store.create_event("Weekly", "2026-12-21T18:00", "2026-12-21T19:00", repeat="weekly", repeat_until="2027-01-11")
+        self.store.delete_event(second["id"], occurrence="2026-12-21")
+        self.assertNotIn(second["id"], [item["id"] for item in self.store.list_events(date="2026-12-21")])
+        self.assertIn(second["id"], [item["id"] for item in self.store.list_events(date="2026-12-28")])
+        moved = [item for item in self.store.all_events() if item["id"] == second["id"]][0]
+        self.assertEqual(moved["start"], "2026-12-28T18:00")
+
+    def test_move_event(self) -> None:
+        event = self.store.create_event("Dentist", "2026-12-21T10:00", "2026-12-21T11:30")
+        moved = self.store.move_event(event["id"], "2026-12-22T14:00")
+        self.assertEqual((moved["start"], moved["end"]), ("2026-12-22T14:00", "2026-12-22T15:30"))
+        day = self.store.create_event("Holiday", "2026-12-24", "2026-12-26", all_day=True)
+        moved_day = self.store.move_event(day["id"], "2026-12-25")
+        self.assertEqual((moved_day["start"], moved_day["end"]), ("2026-12-25", "2026-12-27"))
+        daily = self.store.create_event("Standup", "2026-12-21T09:00", repeat="daily")
+        single = self.store.move_event(daily["id"], "2026-12-23T11:00", occurrence="2026-12-23")
+        self.assertEqual((single["start"], single["end"], single["repeat"]), ("2026-12-23T11:00", "2026-12-23T12:00", "none"))
+        self.assertEqual(self.store.list_events(date="2026-12-24")[0]["start"], "2026-12-24T09:00")
+        self.assertEqual(self.store.list_events(date="2026-12-23")[0]["start"], "2026-12-23T11:00")
+
+    def test_end_series(self) -> None:
+        daily = self.store.create_event("Standup", "2026-12-21T09:00", repeat="daily")
+        ended = self.store.end_series(daily["id"], last_date="2026-12-23")
+        self.assertEqual((ended["repeat"], ended["repeat_until"]), ("daily", "2026-12-23"))
+        self.assertEqual(len(self.store.list_events(start="2026-12-21", end="2026-12-27")), 3)
+        stopped = self.store.end_series(daily["id"])
+        self.assertEqual((stopped["repeat"], stopped["repeat_until"]), ("none", ""))
+        self.assertEqual(len(self.store.list_events(start="2026-12-21", end="2026-12-27")), 1)
+        with self.assertRaises(CalendarError):
+            self.store.end_series(daily["id"])
+        with self.assertRaises(CalendarError):
+            self.store.end_series(self.store.create_event("Once", "2026-12-21T09:00")["id"])
+
+    def test_free_slots(self) -> None:
+        self.store.create_event("Standup", "2026-12-21T09:00", "2026-12-21T10:00")
+        self.store.create_event("Lunch", "2026-12-21T12:00", "2026-12-21T13:00", repeat="daily")
+        self.store.create_event("Holiday", "2026-12-22", all_day=True)
+        slots = self.store.free_slots("2026-12-21", "2026-12-21", 30, "08:00", "17:00")
+        self.assertEqual(
+            [(slot["start"][11:], slot["end"][11:], slot["minutes"]) for slot in slots],
+            [("08:00", "09:00", 60), ("10:00", "12:00", 120), ("13:00", "17:00", 240)],
+        )
+        short = self.store.free_slots("2026-12-21", "2026-12-21", 90, "08:00", "17:00")
+        self.assertEqual([slot["minutes"] for slot in short], [120, 240])
+        next_day = self.store.free_slots("2026-12-22", "2026-12-22", 120, "09:00", "17:00")
+        self.assertEqual([(slot["start"][11:], slot["end"][11:]) for slot in next_day], [("09:00", "12:00"), ("13:00", "17:00")])
+        with self.assertRaises(CalendarError):
+            self.store.free_slots("2026-12-21", "2026-12-21", 30, "17:00", "08:00")
+
+    def test_export_import(self) -> None:
+        first = self.store.create_event("Dentist", "2026-12-21T10:00", repeat="weekly", repeat_until="2026-12-31")
+        exported = self.store.all_events()
+        self.assertEqual(len(exported), 1)
+        other = CalendarStore(Path(self.tmp.name) / "other.json")
+        merged = other.import_events(exported)
+        self.assertEqual(merged, {"added": 1, "total": 1, "replaced": False})
+        self.assertEqual(other.import_events(exported)["added"], 0)
+        self.assertEqual(other.list_events(date="2026-12-28")[0]["id"], first["id"])
+        with self.assertRaises(CalendarError):
+            other.import_events([{"id": "x", "title": ""}])
+        with self.assertRaises(CalendarError):
+            other.import_events([{"id": "x", "title": "Bad start", "start": "nope"}])
+        with self.assertRaises(CalendarError):
+            other.import_events("not a list")
+        new = other.import_events([{"id": "new1", "title": "Only", "start": "2026-12-24T08:00"}], replace=True)
+        self.assertEqual(new, {"added": 1, "total": 1, "replaced": True})
+        self.assertEqual([item["id"] for item in other.all_events()], ["new1"])
+
 
 class TodoStoreTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -175,6 +275,22 @@ class TodoStoreTests(unittest.TestCase):
         self.assertEqual([todo["title"] for todo in self.store.search_todos("TOKEN")], ["Fix login bug"])
         self.assertEqual(self.store.search_todos("zzz"), [])
 
+    def test_export_import_todos(self) -> None:
+        created = self.store.create_todo("Ship it", notes="Friday", due="2026-12-26")
+        self.store.complete_todo(created["id"])
+        exported = self.store.all_todos()
+        other = TodoStore(Path(self.tmp.name) / "other-todos.json")
+        self.assertEqual(other.import_todos(exported), {"added": 1, "total": 1, "replaced": False})
+        self.assertEqual(other.import_todos(exported)["added"], 0)
+        imported = other.list_todos()[0]
+        self.assertEqual((imported["title"], imported["done"], imported["due"]), ("Ship it", True, "2026-12-26"))
+        with self.assertRaises(CalendarError):
+            other.import_todos([{"id": "x"}])
+        with self.assertRaises(CalendarError):
+            other.import_todos([{"id": "x", "title": "Bad", "due": "tomorrow"}])
+        replaced = other.import_todos([{"id": "y", "title": "Fresh"}], replace=True)
+        self.assertEqual(replaced, {"added": 1, "total": 1, "replaced": True})
+
     def test_data_persists_in_file(self) -> None:
         created = self.store.create_todo("Persisted")
         second = TodoStore(self.store.path)
@@ -207,6 +323,7 @@ class StdioTests(unittest.TestCase):
             names = {tool["name"] for tool in raw[2]["result"]["tools"]}
             self.assertEqual(names, {
                 "create_event", "list_events", "update_event", "delete_event", "upcoming_events", "search",
+                "find_free_slots", "move_event", "end_series", "export_data", "import_data",
                 "create_todo", "list_todos", "complete_todo", "update_todo", "delete_todo",
             })
             created_event = json.loads(raw[3]["result"]["content"][0]["text"])
@@ -236,6 +353,31 @@ class StdioTests(unittest.TestCase):
             self.assertEqual(daily["repeat"], "daily")
             repeated = json.loads(raw[6]["result"]["content"][0]["text"])
             self.assertEqual([item["id"] for item in repeated], [daily["id"]])
+
+            raw = self.run_stdio([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "find_free_slots", "arguments": {"start": "2026-12-21", "end": "2026-12-21", "min_minutes": 60}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "move_event", "arguments": {"id": daily["id"], "start": "2026-12-23T11:00", "occurrence": "2026-12-23"}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "end_series", "arguments": {"id": daily["id"], "last_date": "2026-12-25"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "export_data", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "update_event", "arguments": {"id": daily["id"], "occurrence": "2026-12-22", "title": "Standup extra"}}},
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "delete_event", "arguments": {"id": daily["id"], "occurrence": "2026-12-24"}}},
+            ], data_path, todos_path)
+            slots = json.loads(raw[1]["result"]["content"][0]["text"])
+            self.assertEqual(slots[0]["start"], "2026-12-21T08:00")
+            self.assertEqual(slots[0]["minutes"], 60)
+            self.assertEqual(json.loads(raw[2]["result"]["content"][0]["text"])["start"], "2026-12-23T11:00")
+            self.assertEqual(json.loads(raw[3]["result"]["content"][0]["text"])["repeat_until"], "2026-12-25")
+            export = json.loads(raw[4]["result"]["content"][0]["text"])
+            self.assertEqual(export["counts"]["events"], 3)
+            self.assertEqual(json.loads(raw[5]["result"]["content"][0]["text"])["title"], "Standup extra")
+            self.assertNotIn("isError", raw[6]["result"])
+            final = self.run_stdio([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_events", "arguments": {"start": "2026-12-21", "end": "2026-12-28"}}},
+            ], data_path, todos_path)
+            titles = [item["title"] for item in json.loads(final[1]["result"]["content"][0]["text"])]
+            self.assertEqual(titles.count("Standup"), 3)
+            self.assertEqual(titles.count("Standup extra"), 1)
+            self.assertEqual(sum(1 for title in titles if title.startswith("Standup")), 4)
 
 
 class HttpTests(unittest.TestCase):
@@ -267,7 +409,7 @@ class HttpTests(unittest.TestCase):
     def test_ui_and_mcp(self) -> None:
         status, page = self.request("GET", "/")
         self.assertEqual(status, 200)
-        for text in ("Local Calendar", "To-dos", "Month", "Week", "All day", "Overdue"):
+        for text in ("Local Calendar", "To-dos", "Month", "Week", "All day", "Overdue", "Repeat until", "This occurrence only", "End date (inclusive)"):
             self.assertIn(text, page)
         status, payload = self.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(status, 200)
@@ -301,6 +443,41 @@ class HttpTests(unittest.TestCase):
         self.assertEqual((status, changed["repeat"], changed["all_day"]), (200, "none", True))
         status, bad = self.request("POST", "/api/events", {"title": "Bad", "start": "2026-12-21T10:00", "repeat": "yearly"})
         self.assertEqual(status, 400)
+
+    def test_rest_multi_day_and_occurrence(self) -> None:
+        status, trip = self.request("POST", "/api/events", {"title": "Trip", "start": "2026-12-24", "end": "2026-12-26", "all_day": True})
+        self.assertEqual(status, 201)
+        self.assertEqual(len(self.request("GET", "/api/events?date=2026-12-25")[1]), 1)
+        status, changed = self.request("PATCH", f"/api/events/{trip['id']}", {"end": "2026-12-27"})
+        self.assertEqual((status, changed["end"]), (200, "2026-12-27"))
+
+        status, daily = self.request("POST", "/api/events", {"title": "Standup", "start": "2026-12-21T09:00", "repeat": "daily", "repeat_until": "2026-12-23"})
+        self.assertEqual((status, daily["repeat_until"]), (201, "2026-12-23"))
+        status, single = self.request("PATCH", f"/api/events/{daily['id']}?occurrence=2026-12-22", {"title": "Standup special"})
+        self.assertEqual((status, single["title"], single["repeat"]), (200, "Standup special", "none"))
+        status, day = self.request("GET", "/api/events?date=2026-12-22")
+        self.assertEqual([item["title"] for item in day], ["Standup special"])
+        status, _ = self.request("DELETE", f"/api/events/{daily['id']}?occurrence=2026-12-23")
+        self.assertEqual(status, 200)
+        status, day = self.request("GET", "/api/events?date=2026-12-23")
+        self.assertEqual(day, [])
+        status, error = self.request("PATCH", f"/api/events/{daily['id']}?occurrence=2026-12-23", {"title": "x"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", error)
+
+    def test_export_free_slots_and_import(self) -> None:
+        self.request("POST", "/api/events", {"title": "Call", "start": "2026-12-21T10:00", "end": "2026-12-21T11:00"})
+        status, slots = self.request("GET", "/api/free-slots?start=2026-12-21&end=2026-12-21&min_minutes=120&day_start=09:00&day_end=13:00")
+        self.assertEqual(status, 200)
+        self.assertEqual([(slot["start"][11:], slot["end"][11:]) for slot in slots], [("11:00", "13:00")])
+        status, export = self.request("GET", "/api/export")
+        self.assertEqual((status, export["counts"]), (200, {"events": 1, "todos": 0}))
+        status, result = self.request("POST", "/api/import", {"events": export["events"], "todos": [{"id": "t1", "title": "Imported"}]})
+        self.assertEqual(status, 200)
+        self.assertEqual((result["events"]["added"], result["todos"]["added"]), (0, 1))
+        status, bad = self.request("POST", "/api/import", {"mode": "unknown"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", bad)
 
     def test_search_endpoint(self) -> None:
         self.request("POST", "/api/events", {"title": "Dentist", "start": "2026-12-21T10:00", "notes": "Bring card"})
