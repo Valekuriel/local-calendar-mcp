@@ -15,7 +15,7 @@ from calendar_store import CalendarError, CalendarStore
 from todo_store import TodoStore
 
 SERVER_NAME = "local-calendar"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 PROTOCOL_VERSION = "2025-03-26"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -23,7 +23,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATA = BASE_DIR / "data" / "events.json"
 DEFAULT_TODOS = BASE_DIR / "data" / "todos.json"
 
-EVENT_FIELDS = ("title", "start", "end", "notes", "all_day", "repeat", "repeat_until")
+EVENT_FIELDS = ("title", "start", "end", "notes", "all_day", "repeat", "repeat_until", "byday")
 TODO_FIELDS = ("title", "notes", "due", "done")
 TODO_TOOL_NAMES = ("create_todo", "list_todos", "complete_todo", "update_todo", "delete_todo")
 DATA_TOOL_NAMES = ("export_data", "import_data")
@@ -35,7 +35,7 @@ EVENT_TOOL_NAMES = (
 EVENT_TOOLS = [
     {
         "name": "create_event",
-        "description": "Create a calendar event. Times are local ISO values like 2026-12-21T14:00. Set all_day=true for whole-day events (start and end are dates). If end is omitted, the event lasts one hour (one day when all_day). repeat can be none, daily or weekly.",
+        "description": "Create a calendar event. Times are local ISO values like 2026-12-21T14:00. Set all_day=true for whole-day events (start and end are dates). If end is omitted, the event lasts one hour (one day when all_day). repeat can be none, daily or weekly. For weekly, byday lists the weekdays and repeat_until sets the last day.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -46,6 +46,7 @@ EVENT_TOOLS = [
                 "all_day": {"type": "boolean", "description": "Whole-day event. Default: false."},
                 "repeat": {"type": "string", "enum": ["none", "daily", "weekly"], "description": "Repeat rule. Default: none."},
                 "repeat_until": {"type": "string", "description": "Optional last day of a repeat series as YYYY-MM-DD (inclusive)."},
+                "byday": {"type": "array", "items": {"type": "string", "enum": ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]}, "description": "Optional weekdays for a weekly repeat, for example [\"MO\", \"TU\", \"WE\", \"TH\", \"FR\"]. Default: the weekday of start."},
             },
             "required": ["title", "start"],
         },
@@ -76,6 +77,7 @@ EVENT_TOOLS = [
                 "all_day": {"type": "boolean"},
                 "repeat": {"type": "string", "enum": ["none", "daily", "weekly"]},
                 "repeat_until": {"type": "string", "description": "Last day of the series as YYYY-MM-DD. An empty string clears it."},
+                "byday": {"type": "array", "items": {"type": "string", "enum": ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]}, "description": "Weekdays for a weekly repeat. An empty list uses the weekday of start."},
                 "occurrence": {"type": "string", "description": "Optional occurrence date YYYY-MM-DD for a repeating event. Changes only that occurrence."},
             },
             "required": ["id"],
@@ -247,6 +249,7 @@ def call_event_tool(store: CalendarStore, name: str, args: dict) -> object:
         return store.create_event(
             args.get("title", ""), args.get("start", ""), args.get("end"), args.get("notes", ""),
             bool(args.get("all_day", False)), args.get("repeat", "none"), args.get("repeat_until", ""),
+            args.get("byday"),
         )
     if name == "list_events":
         return store.list_events(date=args.get("date"), start=args.get("start"), end=args.get("end"))
@@ -382,7 +385,7 @@ class CalendarHandler(BaseHTTPRequestHandler):
     store: CalendarStore
     todo_store: TodoStore
     ui_path = BASE_DIR / "ui.html"
-    server_version = "LocalCalendar/1.3"
+    server_version = "LocalCalendar/1.4"
 
     def log_message(self, format: str, *args: object) -> None:
         if os.environ.get("CALENDAR_LOG"):
@@ -465,6 +468,7 @@ class CalendarHandler(BaseHTTPRequestHandler):
                 event = self.store.create_event(
                     data.get("title", ""), data.get("start", ""), data.get("end"), data.get("notes", ""),
                     bool(data.get("all_day", False)), data.get("repeat", "none"), data.get("repeat_until", ""),
+                    data.get("byday"),
                 )
                 self._json(HTTPStatus.CREATED, event)
             elif url.path == "/api/todos":

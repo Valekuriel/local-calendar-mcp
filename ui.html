@@ -139,6 +139,10 @@
     .inline { display: flex; gap: 8px; align-items: end; }
     .inline > label { flex: 1; min-width: 0; }
     .check { display: flex !important; align-items: center; gap: 6px; color: var(--text) !important; padding-bottom: 6px; white-space: nowrap; text-transform: none !important; }
+    .field-label { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+    .days { display: flex; gap: 4px; flex-wrap: wrap; }
+    .days label { display: flex; align-items: center; gap: 3px; padding: 3px 5px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 11px; text-transform: none; letter-spacing: 0; cursor: pointer; }
+    .days input { margin: 0; accent-color: var(--accent); }
     .modal-actions { display: flex; gap: 6px; margin-top: 4px; }
     .modal-actions button[type="submit"] { margin-right: auto; }
 
@@ -211,6 +215,18 @@
           <option value="weekly">Weekly</option>
         </select>
       </label>
+    </div>
+    <div id="evBydayWrap" class="hidden">
+      <span class="field-label">Repeat on</span>
+      <div class="days" id="evByday">
+        <label><input type="checkbox" value="MO">Mo</label>
+        <label><input type="checkbox" value="TU">Tu</label>
+        <label><input type="checkbox" value="WE">We</label>
+        <label><input type="checkbox" value="TH">Th</label>
+        <label><input type="checkbox" value="FR">Fr</label>
+        <label><input type="checkbox" value="SA">Sa</label>
+        <label><input type="checkbox" value="SU">Su</label>
+      </div>
     </div>
     <label id="evUntilWrap" class="hidden">Repeat until (optional)
       <input type="date" id="evUntil">
@@ -711,8 +727,15 @@ function syncEventFields() {
   $("evEndDateWrap").classList.toggle("hidden", !allDay);
   $("evDateWrap").firstChild.textContent = allDay ? "Start date" : "Date";
   $("evUntilWrap").classList.toggle("hidden", repeat === "none" || scopeOccurrence);
+  $("evBydayWrap").classList.toggle("hidden", repeat !== "weekly" || scopeOccurrence);
   $("evRepeatWrap").classList.toggle("hidden", scopeOccurrence);
   $("evDateWrap").classList.toggle("hidden", false);
+  if (repeat === "weekly" && !scopeOccurrence && !document.querySelector("#evByday input:checked")) {
+    const weekend = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+    const day = $("evDate").value || todayISO();
+    const box = document.querySelector("#evByday input[value='" + weekend[parseISO(day).getDay()] + "']");
+    if (box) box.checked = true;
+  }
   if (!allDay) {
     if (!$("evStart").value) $("evStart").value = "09:00";
     if (!$("evEnd").value) $("evEnd").value = "10:00";
@@ -757,6 +780,12 @@ function openEventModal(ev, defaultDate) {
   $("evAllDay").checked = ev ? Boolean(ev.all_day) : false;
   $("evRepeat").value = ev && ev.repeat ? ev.repeat : "none";
   $("evUntil").value = ev && ev.repeat_until ? ev.repeat_until : "";
+  const weekdays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+  let checkedDays = ev && Array.isArray(ev.byday) ? ev.byday.slice() : [];
+  if (ev && ev.repeat === "weekly" && !checkedDays.length) {
+    checkedDays = [weekdays[parseISO((ev.series_start || ev.start).slice(0, 10)).getDay()]];
+  }
+  document.querySelectorAll("#evByday input").forEach((box) => { box.checked = checkedDays.includes(box.value); });
   $("evScope").value = "series";
   $("evScopeWrap").classList.toggle("hidden", !recurring);
   $("evNotes").value = ev ? (ev.notes || "") : "";
@@ -788,6 +817,13 @@ $("eventForm").addEventListener("submit", async (e) => {
   if (!scopeOccurrence) {
     payload.repeat = $("evRepeat").value;
     payload.repeat_until = payload.repeat === "none" ? "" : $("evUntil").value;
+    payload.byday = payload.repeat === "weekly"
+      ? Array.from(document.querySelectorAll("#evByday input:checked")).map((box) => box.value)
+      : [];
+    if (payload.repeat === "weekly" && !payload.byday.length) {
+      $("evError").textContent = "Choose at least one weekday for a weekly repeat.";
+      return;
+    }
   }
   if (allDay) {
     const endDate = $("evEndDate").value || date;

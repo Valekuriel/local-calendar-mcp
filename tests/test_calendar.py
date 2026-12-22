@@ -135,6 +135,55 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(cleared["repeat_until"], "")
         self.assertEqual(len(self.store.list_events(date="2026-12-31")), 1)
 
+    def test_weekly_byday_series(self) -> None:
+        series = self.store.create_event(
+            "Crafthost", "2026-12-21T14:45", "2026-12-21T23:59",
+            repeat="weekly", repeat_until="2027-07-31", byday=["FR", "MO", "TU", "WE", "TH", "MO"],
+        )
+        self.assertEqual(series["byday"], ["MO", "TU", "WE", "TH", "FR"])
+        self.assertEqual(series["repeat_until"], "2027-07-31")
+        week = self.store.list_events(start="2026-12-21", end="2026-12-27")
+        self.assertEqual([item["occurrence_date"] for item in week], ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"])
+        self.assertEqual(week[0]["start"], "2026-12-21T14:45")
+        self.assertEqual(week[0]["end"], "2026-12-21T23:59")
+        self.assertEqual(self.store.list_events(date="2026-12-26"), [])
+        self.assertEqual(len(self.store.list_events(start="2027-07-26", end="2027-08-01")), 5)
+        self.assertEqual(self.store.list_events(date="2027-08-01"), [])
+        self.assertEqual(self.store.list_events(date="2027-07-31"), [])
+        self.assertEqual(len(self.store.search_events("craft")), 1)
+
+        # Changing the weekdays updates the whole series.
+        changed = self.store.update_event(series["id"], byday=["SA", "SU"], start="2026-12-26T10:00", end="2026-12-26T12:00")
+        self.assertEqual(changed["byday"], ["SA", "SU"])
+        self.assertEqual([item["occurrence_date"] for item in self.store.list_events(start="2026-12-21", end="2026-12-27")], ["2026-12-26", "2026-12-27"])
+
+        # One occurrence split off keeps the series and skips that day.
+        single = self.store.update_event(series["id"], occurrence="2026-12-27", title="Crafthost extra")
+        self.assertEqual((single["title"], single["repeat"], single["byday"]), ("Crafthost extra", "none", []))
+        day = self.store.list_events(date="2026-12-27")
+        self.assertEqual([(item["title"], item["start"]) for item in day], [("Crafthost extra", "2026-12-27T10:00")])
+
+        # Removing the first occurrence moves the start to the next weekday of the series.
+        self.store.delete_event(series["id"], occurrence="2026-12-26")
+        moved = [item for item in self.store.all_events() if item["id"] == series["id"]][0]
+        self.assertEqual(moved["start"], "2027-01-02T10:00")
+        self.assertEqual(len(self.store.list_events(date="2026-12-26")), 0)
+
+        with self.assertRaises(CalendarError):
+            self.store.create_event("Bad", "2026-12-21T10:00", repeat="weekly", byday=["XX"])
+        daily = self.store.create_event("Daily", "2026-12-21T09:00", repeat="daily", byday=["MO"])
+        self.assertEqual(daily["byday"], [])
+        plain = self.store.create_event("Plain weekly", "2026-12-21T18:00", repeat="weekly")
+        self.assertEqual(plain["byday"], [])
+        self.assertEqual(len(self.store.list_events(date="2026-12-28")), 2)
+
+        exported = [item for item in self.store.all_events() if item["id"] == series["id"]]
+        other = CalendarStore(Path(self.tmp.name) / "other.json")
+        other.import_events(exported)
+        imported = other.all_events()[0]
+        self.assertEqual(imported["byday"], ["SA", "SU"])
+        self.assertEqual([item["occurrence_date"] for item in other.list_events(date="2027-01-03")], ["2027-01-03"])
+
     def test_single_occurrence_edit_and_delete(self) -> None:
         daily = self.store.create_event("Standup", "2026-12-21T09:00", repeat="daily")
         single = self.store.update_event(daily["id"], occurrence="2026-12-23", title="Standup long", start="2026-12-23T10:00", end="2026-12-23T11:00")
@@ -380,6 +429,25 @@ class StdioTests(unittest.TestCase):
             self.assertEqual(sum(1 for title in titles if title.startswith("Standup")), 4)
 
 
+    def test_stdio_weekly_byday(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = self.run_stdio([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "create_event", "arguments": {
+                    "title": "Shifts", "start": "2026-12-21T14:45", "end": "2026-12-21T23:59",
+                    "repeat": "weekly", "byday": ["MO", "FR"], "repeat_until": "2027-07-31",
+                }}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_events", "arguments": {"date": "2026-12-25"}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_events", "arguments": {"date": "2026-12-26"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "update_event", "arguments": {"id": "id", "byday": ["SA"]}}},
+            ], Path(tmp) / "events.json", Path(tmp) / "todos.json")
+            created = json.loads(raw[1]["result"]["content"][0]["text"])
+            self.assertEqual(created["byday"], ["MO", "FR"])
+            friday = json.loads(raw[2]["result"]["content"][0]["text"])
+            self.assertEqual([item["id"] for item in friday], [created["id"]])
+            self.assertEqual(json.loads(raw[3]["result"]["content"][0]["text"]), [])
+            self.assertIn("isError", raw[4]["result"])
+
+
 class HttpTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -409,7 +477,7 @@ class HttpTests(unittest.TestCase):
     def test_ui_and_mcp(self) -> None:
         status, page = self.request("GET", "/")
         self.assertEqual(status, 200)
-        for text in ("Local Calendar", "To-dos", "Month", "Week", "All day", "Overdue", "Repeat until", "This occurrence only", "End date (inclusive)"):
+        for text in ("Local Calendar", "To-dos", "Month", "Week", "All day", "Overdue", "Repeat until", "Repeat on", "This occurrence only", "End date (inclusive)"):
             self.assertIn(text, page)
         status, payload = self.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(status, 200)
@@ -443,6 +511,18 @@ class HttpTests(unittest.TestCase):
         self.assertEqual((status, changed["repeat"], changed["all_day"]), (200, "none", True))
         status, bad = self.request("POST", "/api/events", {"title": "Bad", "start": "2026-12-21T10:00", "repeat": "yearly"})
         self.assertEqual(status, 400)
+        status, shifts = self.request("POST", "/api/events", {
+            "title": "Shifts", "start": "2026-12-21T14:45", "end": "2026-12-21T23:59",
+            "repeat": "weekly", "byday": ["MO", "FR"], "repeat_until": "2027-07-31",
+        })
+        self.assertEqual((status, shifts["byday"], shifts["repeat_until"]), (201, ["MO", "FR"], "2027-07-31"))
+        status, tuesday = self.request("GET", "/api/events?date=2026-12-22")
+        self.assertEqual((status, tuesday), (200, []))
+        status, monday = self.request("GET", "/api/events?date=2026-12-28")
+        self.assertEqual(status, 200)
+        self.assertIn(shifts["id"], [item["id"] for item in monday])
+        status, after = self.request("GET", "/api/events?date=2027-08-01")
+        self.assertEqual((status, after), (200, []))
 
     def test_rest_multi_day_and_occurrence(self) -> None:
         status, trip = self.request("POST", "/api/events", {"title": "Trip", "start": "2026-12-24", "end": "2026-12-26", "all_day": True})

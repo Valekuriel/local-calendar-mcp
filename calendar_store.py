@@ -14,6 +14,7 @@ MINUTE = "%Y-%m-%dT%H:%M"
 DATE_ONLY = "%Y-%m-%d"
 REPEAT_VALUES = ("none", "daily", "weekly")
 REPEAT_STEPS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
+WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 MAX_OCCURRENCES = 1000
 MAX_FREE_SLOTS = 200
 
@@ -83,6 +84,26 @@ def clean_repeat(value: object) -> str:
     return value.strip().lower()
 
 
+def clean_byday(value: object) -> list[str]:
+    """Validate an optional list of weekday codes for a weekly repeat."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts: list[object] = value.replace(",", " ").split()
+    elif isinstance(value, list):
+        parts = value
+    else:
+        raise CalendarError("Field 'byday' must be a list of weekday codes like MO, TU, WE, TH, FR, SA, SU.")
+    codes: list[str] = []
+    for part in parts:
+        if not isinstance(part, str) or part.strip().upper() not in WEEKDAYS:
+            raise CalendarError("Field 'byday' must contain weekday codes MO, TU, WE, TH, FR, SA or SU.")
+        code = part.strip().upper()
+        if code not in codes:
+            codes.append(code)
+    return [code for code in WEEKDAYS if code in codes]
+
+
 def clean_date_opt(value: object, field: str) -> str:
     """Validate an optional date. An empty value means no date."""
     if value is None:
@@ -105,6 +126,15 @@ def event_bounds(event: dict) -> tuple[datetime, datetime]:
     return parse_time(event["start"]), parse_time(event["end"])
 
 
+def event_weekdays(event: dict) -> list[str]:
+    """Weekday codes of a weekly series. Old events without byday use the start weekday."""
+    byday = [code for code in (event.get("byday") or []) if code in WEEKDAYS]
+    if byday:
+        return byday
+    base_start, _ = event_bounds(event)
+    return [WEEKDAYS[base_start.weekday()]]
+
+
 def occurrence_matches(event: dict, occurrence: str) -> bool:
     """True when the date belongs to the event (as base day or repeat occurrence)."""
     day = parse_date(occurrence, "occurrence")
@@ -113,14 +143,43 @@ def occurrence_matches(event: dict, occurrence: str) -> bool:
     repeat = event.get("repeat") or "none"
     if repeat not in REPEAT_STEPS:
         return day == base_date
-    delta = day - base_date
-    step = REPEAT_STEPS[repeat].days
-    if delta.days < 0 or delta.days % step != 0:
-        return False
     until = event.get("repeat_until") or ""
     if until and format_date(day) > until:
         return False
+    if repeat == "weekly" and event.get("byday"):
+        if day < base_date or WEEKDAYS[day.weekday()] not in event_weekdays(event):
+            return False
+    else:
+        delta = day - base_date
+        step = REPEAT_STEPS[repeat].days
+        if delta.days < 0 or delta.days % step != 0:
+            return False
     return format_date(day) not in (event.get("exdates") or [])
+
+
+def next_occurrence_date(event: dict, day: datetime) -> datetime | None:
+    """Next occurrence day after the given day, or None when no later day exists."""
+    repeat = event.get("repeat") or "none"
+    if repeat not in REPEAT_STEPS:
+        return None
+    until = event.get("repeat_until") or ""
+    exdates = set(event.get("exdates") or [])
+    cursor = day + REPEAT_STEPS[repeat]
+    if repeat == "weekly":
+        weekdays = set(event_weekdays(event))
+        cursor = day + timedelta(days=1)
+        found = False
+        for _ in range(8):
+            if WEEKDAYS[cursor.weekday()] in weekdays and format_date(cursor) not in exdates:
+                found = True
+                break
+            cursor += timedelta(days=1)
+        if not found:
+            return None
+    text = format_date(cursor)
+    if until and text > until:
+        return None
+    return cursor
 
 
 def expand_event(event: dict, range_start: datetime, range_end: datetime) -> list[dict]:
@@ -137,6 +196,40 @@ def expand_event(event: dict, range_start: datetime, range_end: datetime) -> lis
     until = event.get("repeat_until") or ""
     exdates = set(event.get("exdates") or [])
     occurrences: list[dict] = []
+
+    def add_occurrence(occ_start: datetime) -> None:
+        occ_date = format_date(occ_start)
+        occ_end = occ_start + duration
+        copy = dict(event)
+        if all_day:
+            copy["start"] = occ_date
+            copy["end"] = format_date(occ_end - timedelta(days=1))
+        else:
+            copy["start"] = format_time(occ_start)
+            copy["end"] = format_time(occ_end)
+        copy["occurrence_date"] = occ_date
+        copy["series_start"] = event["start"]
+        copy["series_end"] = event["end"]
+        occurrences.append(copy)
+
+    if repeat == "weekly":
+        weekdays = set(event_weekdays(event))
+        base_date = base_start.replace(hour=0, minute=0, second=0, microsecond=0)
+        clock = base_start - base_date
+        day = base_date
+        if base_end <= range_start:
+            day = max(day, (range_start - duration).replace(hour=0, minute=0, second=0, microsecond=0))
+        while len(occurrences) < MAX_OCCURRENCES and day < range_end:
+            occ_date = format_date(day)
+            if until and occ_date > until:
+                break
+            if WEEKDAYS[day.weekday()] in weekdays and occ_date not in exdates:
+                occ_start = day + clock
+                if occ_start + duration > range_start:
+                    add_occurrence(occ_start)
+            day += timedelta(days=1)
+        return occurrences
+
     first = 0
     if base_end <= range_start:
         first = max(0, int((range_start - base_start) // step) - 1)
@@ -148,19 +241,8 @@ def expand_event(event: dict, range_start: datetime, range_end: datetime) -> lis
             break
         if occ_start >= range_end:
             break
-        occ_end = occ_start + duration
-        if occ_end > range_start and occ_date not in exdates:
-            copy = dict(event)
-            if all_day:
-                copy["start"] = occ_date
-                copy["end"] = format_date(occ_end - timedelta(days=1))
-            else:
-                copy["start"] = format_time(occ_start)
-                copy["end"] = format_time(occ_end)
-            copy["occurrence_date"] = occ_date
-            copy["series_start"] = event["start"]
-            copy["series_end"] = event["end"]
-            occurrences.append(copy)
+        if occ_start + duration > range_start and occ_date not in exdates:
+            add_occurrence(occ_start)
         index += 1
     return occurrences
 
@@ -264,11 +346,13 @@ class CalendarStore:
         all_day: bool = False,
         repeat: str = "none",
         repeat_until: str = "",
+        byday: object = None,
     ) -> dict:
         title = clean_text(title, "title", required=True)
         all_day = clean_bool(all_day, "all_day")
         repeat = clean_repeat(repeat)
         repeat_until = clean_date_opt(repeat_until, "repeat_until")
+        byday = clean_byday(byday) if repeat == "weekly" else []
         start_value, end_value = self._normalize_fields(all_day, start, end)
         if repeat_until:
             if start_value[:10] > repeat_until:
@@ -286,6 +370,7 @@ class CalendarStore:
                 "all_day": all_day,
                 "repeat": repeat,
                 "repeat_until": repeat_until,
+                "byday": byday,
                 "exdates": [],
                 "notes": clean_text(notes, "notes"),
                 "created_at": now,
@@ -362,8 +447,13 @@ class CalendarStore:
             if until and start_value[:10] > until:
                 raise CalendarError("The series end must not be before the first occurrence.")
             event["repeat_until"] = until if event["repeat"] != "none" else ""
+        if "byday" in changes and changes["byday"] is not None:
+            event["byday"] = clean_byday(changes["byday"])
         event.setdefault("repeat_until", "")
+        event.setdefault("byday", [])
         event.setdefault("exdates", [])
+        if event["repeat"] != "weekly":
+            event["byday"] = []
         if event["repeat"] == "none":
             event["repeat_until"] = ""
             event["exdates"] = []
@@ -388,6 +478,7 @@ class CalendarStore:
                     single[key] = found[0][key]
                 single["repeat"] = clean_repeat(changes.get("repeat")) if changes.get("repeat") is not None else "none"
                 single["repeat_until"] = ""
+                single["byday"] = []
                 single["exdates"] = []
                 now = format_time(datetime.now())
                 single["created_at"] = now
@@ -418,18 +509,17 @@ class CalendarStore:
                 if not occurrence_matches(event, occurrence):
                     raise CalendarError(f"Date {occurrence} is not part of this series.")
                 base_start, base_end = event_bounds(event)
-                step = REPEAT_STEPS[event["repeat"]]
                 occurrence_day = parse_date(occurrence, "occurrence")
-                if occurrence_day == base_start.replace(hour=0, minute=0, second=0, microsecond=0):
-                    next_start = base_start + step
-                    next_date = format_date(next_start)
-                    until = event.get("repeat_until") or ""
-                    if until and next_date > until:
+                base_date = base_start.replace(hour=0, minute=0, second=0, microsecond=0)
+                if occurrence_day == base_date:
+                    next_day = next_occurrence_date(event, base_date)
+                    if next_day is None:
                         events.remove(event)
                     else:
                         duration = base_end - base_start
+                        next_start = next_day + (base_start - base_date)
                         if event.get("all_day"):
-                            event["start"] = next_date
+                            event["start"] = format_date(next_start)
                             event["end"] = format_date(next_start + duration - timedelta(days=1))
                         else:
                             event["start"] = format_time(next_start)
@@ -514,6 +604,7 @@ class CalendarStore:
             start, end = self._normalize_fields(all_day, item.get("start"), item.get("end"))
             repeat = clean_repeat(item.get("repeat"))
             repeat_until = clean_date_opt(item.get("repeat_until"), "repeat_until")
+            byday = clean_byday(item.get("byday")) if repeat == "weekly" else []
             exdates = item.get("exdates") or []
             if not isinstance(exdates, list) or any(not isinstance(day, str) for day in exdates):
                 raise CalendarError(f"Event {index} has an invalid 'exdates' list.")
@@ -525,6 +616,7 @@ class CalendarStore:
                 "all_day": all_day,
                 "repeat": repeat,
                 "repeat_until": repeat_until if repeat != "none" else "",
+                "byday": byday,
                 "exdates": [day for day in exdates if day] if repeat != "none" else [],
                 "notes": clean_text(item.get("notes"), "notes"),
                 "created_at": clean_text(item.get("created_at"), "created_at"),

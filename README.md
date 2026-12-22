@@ -89,15 +89,15 @@ Event times are local ISO values like `2026-12-21T14:00`. A date alone (`2026-12
 
 ### Events
 
-An event has the fields `id`, `title`, `start`, `end`, `all_day`, `repeat` (`none`, `daily` or `weekly`), `repeat_until` (optional last day of the series), `exdates` (skipped occurrence days), `notes`, `created_at` and `updated_at`. All-day events use dates (`2026-12-21`) for `start` and `end`; a multi-day all-day event has an inclusive `end` date. Repeating events are stored once and expanded into occurrences when listed. Occurrences carry `occurrence_date`, `series_start` and `series_end`.
+An event has the fields `id`, `title`, `start`, `end`, `all_day`, `repeat` (`none`, `daily` or `weekly`), `repeat_until` (optional last day of the series), `byday` (optional weekdays for a weekly repeat, for example `["MO", "TU", "WE", "TH", "FR"]`), `exdates` (skipped occurrence days), `notes`, `created_at` and `updated_at`. All-day events use dates (`2026-12-21`) for `start` and `end`; a multi-day all-day event has an inclusive `end` date. Repeating events are stored once and expanded into occurrences when listed. A weekly event without `byday` repeats on the weekday of its `start` date. Occurrences carry `occurrence_date`, `series_start` and `series_end`.
 
 Changing or deleting a repeating event changes the whole series by default. Give `occurrence` (a date `YYYY-MM-DD` from the series) to change or delete only that occurrence. A changed single occurrence becomes its own event and leaves the series; the series skips that day.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `create_event` | `title`, `start`, optional `end` (default start + 1 hour, or one day when `all_day`), optional `notes`, optional `all_day`, optional `repeat`, optional `repeat_until` | The new event with its `id` |
+| `create_event` | `title`, `start`, optional `end` (default start + 1 hour, or one day when `all_day`), optional `notes`, optional `all_day`, optional `repeat`, optional `repeat_until`, optional `byday` | The new event with its `id` |
 | `list_events` | `date`, or both `start` and `end` | Matching events and occurrences, sorted by start |
-| `update_event` | `id`, plus any of `title`, `start`, `end`, `notes`, `all_day`, `repeat`, `repeat_until`, `occurrence` | The changed event |
+| `update_event` | `id`, plus any of `title`, `start`, `end`, `notes`, `all_day`, `repeat`, `repeat_until`, `byday`, `occurrence` | The changed event |
 | `delete_event` | `id`, optional `occurrence` | The changed series or deleted event |
 | `upcoming_events` | optional `from_time` (default now), optional `limit` (1-100, default 10) | Next events and occurrences, sorted by start |
 | `search` | `query` | Matching events and to-dos (title and notes) |
@@ -138,7 +138,7 @@ Open `http://127.0.0.1:8765/`. The page is warm dark gray (`#1c1b19` / `#232120`
 - **Day**: one day with hour rows, all-day row and colored event blocks.
 - **To-dos**: filter by All, Open or Done. Open and done to-dos are in separate lists. Tick a box to mark a to-do done or open again. Overdue open to-dos show a red "Overdue" label. Add with the form; edit or delete with the buttons on each row.
 
-The event dialog edits title, all-day flag (with inclusive end date for multi-day events), repeat (none, daily, weekly) with optional end date, date, start, end and notes. For a repeating event you choose whether a change or delete applies to the whole series or only this occurrence. An end time earlier than or equal to the start time ends on the next day. The to-do dialog edits title, due date, notes and done.
+The event dialog edits title, all-day flag (with inclusive end date for multi-day events), repeat (none, daily, weekly), the weekdays of a weekly repeat, optional end date, date, start, end and notes. For a repeating event you choose whether a change or delete applies to the whole series or only this occurrence. An end time earlier than or equal to the start time ends on the next day. The to-do dialog edits title, due date, notes and done.
 
 ### Keyboard shortcuts
 
@@ -179,4 +179,4 @@ All endpoints are on `127.0.0.1`.
 python -m unittest discover -s tests -v
 ```
 
-The tests are headless. They cover both stores, all-day and multi-day events, daily and weekly repeat, series end, single-occurrence edit and delete, moving events, free slots, export and import, search, the stdio MCP handshake and tool calls, the HTTP MCP endpoint, the REST API, and the web page.
+The tests are headless. They cover both stores, all-day and multi-day events, daily and weekly repeat with weekday lists and series end, single-occurrence edit and delete, moving events, free slots, export and import, search, the stdio MCP handshake and tool calls, the HTTP MCP endpoint, the REST API, and the web page.
